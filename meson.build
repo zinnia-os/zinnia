@@ -27,11 +27,6 @@ python = import('python').find_installation('python3')
 # We require a compiler that supports the GNU C dialect.
 assert(c_compiler.has_define('__GNUC__'))
 
-if get_option('tools_only')
-    subdir('tools')
-    subdir_done()
-endif
-
 subdir('tests/kernel')
 
 cfg = configuration_data()

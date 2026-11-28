@@ -6,13 +6,6 @@ option(
 )
 
 option(
-    'tools_only',
-    type: 'boolean',
-    value: false,
-    description: 'Only build userspace tools',
-)
-
-option(
     'config_path',
     type: 'string',
     value: '.config',
