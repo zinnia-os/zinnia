@@ -121,9 +121,14 @@ static errno_t ext2_mount(const struct vfs_filesystem* fs, enum mount_flags flag
         blockdev_unref(dev);
         return ENOMEM;
     }
-    refcount_init(&sb->base.rc);
-    sb->base.ops = &ext2_super_ops;
-    sb->base.flags = flags;
+    status = vfs_super_block_init(&sb->base, &ext2_super_ops, flags);
+    if (status) {
+        mem_free(sb, sizeof(*sb));
+        blockdev_release(dev);
+        blockdev_unref(dev);
+        return status;
+    }
+    sb->base.dev = dev->dev;
     sb->dev = dev;
     mutex_init(&sb->alloc_lock);
     mutex_init(&sb->icache_lock);

@@ -14,3 +14,5 @@ static inline bool vfs_path_equal(struct vfs_path a, struct vfs_path b) {
 
 void pipe_destroy(struct pipe* pipe);
 errno_t vfs_fifo_open(struct vfs_node* node, struct vfs_file* file);
+
+void vfs_entry_detach_child(struct vfs_entry* parent, struct vfs_entry* child);

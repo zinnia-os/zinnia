@@ -187,7 +187,10 @@ struct vfs_super_block {
     struct refcount rc;
     const struct vfs_super_block_ops* ops;
     enum mount_flags flags;
+    dev_t dev;
 };
+
+errno_t vfs_super_block_init(struct vfs_super_block* sb, const struct vfs_super_block_ops* ops, enum mount_flags flags);
 
 // TODO: Maybe not like this
 struct vfs_mknod_target {

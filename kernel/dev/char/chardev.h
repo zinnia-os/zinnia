@@ -13,6 +13,14 @@ static inline dev_t dev_make(uint32_t major, uint32_t minor) {
     return (minor & 0xFF) | ((major & 0xFFF) << 8) | ((dev_t)(minor & ~0xFFU) << 12) | ((dev_t)(major & ~0xFFFU) << 32);
 }
 
+static inline uint32_t dev_major(dev_t dev) {
+    return ((dev >> 8) & 0xFFF) | ((dev >> 32) & ~0xFFFU);
+}
+
+static inline uint32_t dev_minor(dev_t dev) {
+    return (dev & 0xFF) | ((dev >> 12) & ~0xFFU);
+}
+
 struct chardev;
 
 struct chardev_ops {

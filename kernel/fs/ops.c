@@ -504,6 +504,7 @@ static mode_t node_type_mode(enum vfs_node_type type) {
 void vfs_stat(struct vfs_node* node, struct __stat* out) {
     mutex_lock(&node->lock);
     *out = (struct __stat){
+        .st_dev = node->sb ? node->sb->dev : 0,
         .st_ino = node->id,
         .st_mode = node->mode | node_type_mode(node->type),
         .st_nlink = node->nlink,

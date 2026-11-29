@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <fs/private.h>
 #include <fs/vfs.h>
 #include <lib/assert.h>
 #include <lib/atomic.h>
@@ -217,24 +218,6 @@ static errno_t tmpfs_dir_link(
     return 0;
 }
 
-// Removes `child` from the cached children of `parent` and drops the list's reference.
-static void detach_child(struct vfs_entry* parent, struct vfs_entry* child) {
-    bool found = false;
-
-    mutex_lock(&parent->lock);
-    for (struct vfs_entry* it = tailq_first(&parent->children); it; it = tailq_next(it, child_link)) {
-        if (it == child) {
-            tailq_remove(&parent->children, child, child_link);
-            found = true;
-            break;
-        }
-    }
-    mutex_unlock(&parent->lock);
-
-    if (found)
-        vfs_entry_unref(child);
-}
-
 static errno_t tmpfs_dir_unlink(struct vfs_node* node, struct vfs_path* path, const struct ident* identity) {
     struct vfs_path parent;
     errno_t status = vfs_path_lookup_parent(*path, &parent);
@@ -247,7 +230,7 @@ static errno_t tmpfs_dir_unlink(struct vfs_node* node, struct vfs_path* path, co
         vfs_node_unref(victim);
     }
     vfs_entry_set_negative(path->entry);
-    detach_child(parent.entry, path->entry);
+    vfs_entry_detach_child(parent.entry, path->entry);
     vfs_path_drop(parent);
     return 0;
 }
@@ -283,7 +266,7 @@ static errno_t tmpfs_dir_rename(
     vfs_entry_replace_children(target_path->entry, src);
 
     vfs_entry_set_negative(src);
-    detach_child(parent.entry, src);
+    vfs_entry_detach_child(parent.entry, src);
     vfs_path_drop(parent);
     return 0;
 }
@@ -465,16 +448,17 @@ static errno_t tmpfs_mount(const struct vfs_filesystem* fs, enum mount_flags fla
     struct tmpfs_super* super = mem_alloc(sizeof(*super), 0);
     if (!super)
         return ENOMEM;
-    refcount_init(&super->base.rc);
-    super->base.ops = &tmpfs_super_ops;
-    super->base.flags = flags;
+    errno_t status = vfs_super_block_init(&super->base, &tmpfs_super_ops, flags);
+    if (status) {
+        mem_free(super, sizeof(*super));
+        return status;
+    }
     atomic_init(&super->inode_counter, 1);
 
     struct vfs_node* root_node = nullptr;
     struct vfs_entry* root_entry = nullptr;
 
-    errno_t status =
-        tmpfs_create_inode(&super->base, VNODE_DIRECTORY, &tmpfs_dir_ops, 01777, ident_kernel(), &root_node);
+    status = tmpfs_create_inode(&super->base, VNODE_DIRECTORY, &tmpfs_dir_ops, 01777, ident_kernel(), &root_node);
     if (status)
         goto out;
 

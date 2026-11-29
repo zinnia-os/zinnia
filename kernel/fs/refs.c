@@ -157,6 +157,23 @@ void vfs_entry_replace_children(struct vfs_entry* dst, struct vfs_entry* src) {
     }
 }
 
+void vfs_entry_detach_child(struct vfs_entry* parent, struct vfs_entry* child) {
+    bool found = false;
+
+    mutex_lock(&parent->lock);
+    for (struct vfs_entry* it = tailq_first(&parent->children); it; it = tailq_next(it, child_link)) {
+        if (it == child) {
+            tailq_remove(&parent->children, child, child_link);
+            found = true;
+            break;
+        }
+    }
+    mutex_unlock(&parent->lock);
+
+    if (found)
+        vfs_entry_unref(child);
+}
+
 void vfs_entry_prune(struct vfs_entry* entry) {
     tailq_head(struct vfs_entry) stale;
     tailq_init(&stale);
@@ -213,6 +230,18 @@ void vfs_mount_unref(struct vfs_mount* mount) {
 
 void vfs_super_block_ref(struct vfs_super_block* sb) {
     refcount_inc(&sb->rc);
+}
+
+errno_t vfs_super_block_init(
+    struct vfs_super_block* sb,
+    const struct vfs_super_block_ops* ops,
+    enum mount_flags flags
+) {
+    refcount_init(&sb->rc);
+    sb->ops = ops;
+    sb->flags = flags;
+    sb->dev = 0;
+    return 0;
 }
 
 void vfs_super_block_unref(struct vfs_super_block* sb) {
