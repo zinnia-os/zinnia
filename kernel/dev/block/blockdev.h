@@ -132,6 +132,7 @@ errno_t blockdev_rescan(struct blockdev* dev);
 errno_t blockdev_sync_all();
 
 errno_t devtmpfs_add_blockdev(const char* name, struct blockdev* dev, mode_t mode);
+errno_t blockdev_open(struct blockdev* dev, struct vfs_file* file);
 
 errno_t partition_new(struct blockdev* parent, uint64_t start_lba, uint64_t lba_count, struct blockdev** out);
 

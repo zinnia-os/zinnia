@@ -7,6 +7,8 @@
 #include <mem/alloc.h>
 
 static void vfs_stage_init(struct boot_info* info) {
+    vfs_anon_init();
+
     // Mount a tmpfs as root.
     struct vfs_mount* tmpfs;
     errno_t status = vfs_mount("tmpfs", 0, nullptr, &tmpfs);

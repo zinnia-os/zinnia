@@ -268,12 +268,15 @@ static const struct vfs_file_ops blockdev_file_ops = {
     .release = blockdev_file_release,
 };
 
-static errno_t blockdev_node_open(struct vfs_node* node, struct vfs_file* file) {
-    struct blockdev* dev = node->priv;
+errno_t blockdev_open(struct blockdev* dev, struct vfs_file* file) {
     blockdev_ref(dev);
     file->priv = dev;
     file->ops = &blockdev_file_ops;
     return 0;
+}
+
+static errno_t blockdev_node_open(struct vfs_node* node, struct vfs_file* file) {
+    return blockdev_open(node->priv, file);
 }
 
 static void blockdev_node_destroy(struct vfs_node* node) {

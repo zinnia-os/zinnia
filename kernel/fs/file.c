@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <dev/block/blockdev.h>
+#include <dev/char/chardev.h>
 #include <fs/private.h>
+#include <fs/sysfs.h>
 #include <fs/vfs.h>
 #include <lib/assert.h>
 #include <lib/atomic.h>
@@ -64,6 +67,29 @@ static char* make_absolute_path(struct vfs_path path, struct vfs_path* root) {
     return result;
 }
 
+static errno_t open_device(struct vfs_node* node, struct vfs_file* file) {
+    if (node->ops && node->ops->device.open)
+        return node->ops->device.open(node, file);
+
+    if (node->type == VNODE_BLOCKDEV) {
+        struct blockdev* dev;
+        errno_t status = sys_blockdev_lookup(node->rdev, &dev);
+        if (status)
+            return status;
+        status = blockdev_open(dev, file);
+        blockdev_unref(dev);
+        return status;
+    }
+
+    struct chardev* dev;
+    errno_t status = sys_chardev_lookup(node->rdev, &dev);
+    if (status)
+        return status;
+    status = chardev_open(dev, file);
+    chardev_unref(dev);
+    return status;
+}
+
 static errno_t open_special(
     struct vfs_path* root,
     struct vfs_path* file_path,
@@ -71,16 +97,13 @@ static errno_t open_special(
     enum open_flags flags,
     struct vfs_file** out
 ) {
-    if ((node->type == VNODE_CHARDEV || node->type == VNODE_BLOCKDEV) && (!node->ops || !node->ops->device.open))
-        return ENXIO;
-
     struct vfs_file* file;
     errno_t status = vfs_file_new(node, file_path, flags, &file);
     if (status)
         return status;
     file->absolute_path = make_absolute_path(*file_path, root);
 
-    status = node->type == VNODE_FIFO ? vfs_fifo_open(node, file) : node->ops->device.open(node, file);
+    status = node->type == VNODE_FIFO ? vfs_fifo_open(node, file) : open_device(node, file);
     if (status) {
         file->ops = nullptr;
         vfs_file_unref(file);

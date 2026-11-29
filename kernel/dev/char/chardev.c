@@ -25,12 +25,15 @@ void chardev_unref(struct chardev* dev) {
         dev->ops->destroy(dev);
 }
 
-static errno_t chardev_node_open(struct vfs_node* node, struct vfs_file* file) {
-    struct chardev* dev = node->priv;
+errno_t chardev_open(struct chardev* dev, struct vfs_file* file) {
     file->ops = dev->file_ops;
     if (dev->ops && dev->ops->open)
         return dev->ops->open(dev, file);
     return 0;
+}
+
+static errno_t chardev_node_open(struct vfs_node* node, struct vfs_file* file) {
+    return chardev_open(node->priv, file);
 }
 
 static void chardev_node_destroy(struct vfs_node* node) {

@@ -3,6 +3,7 @@
 #define LOG_FMT(fmt) "ext2: " fmt
 
 #include <fs/ext2/ext2.h>
+#include <fs/sysfs.h>
 #include <lib/clock.h>
 #include <lib/endian.h>
 #include <lib/module.h>
@@ -128,6 +129,7 @@ static errno_t ext2_mount(const struct vfs_filesystem* fs, enum mount_flags flag
         blockdev_unref(dev);
         return status;
     }
+    sys_devnum_free_anon(sb->base.dev);
     sb->base.dev = dev->dev;
     sb->dev = dev;
     mutex_init(&sb->alloc_lock);

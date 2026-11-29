@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <fs/private.h>
+#include <fs/sysfs.h>
 #include <fs/vfs.h>
 #include <lib/assert.h>
 #include <lib/clock.h>
@@ -240,14 +241,14 @@ errno_t vfs_super_block_init(
     refcount_init(&sb->rc);
     sb->ops = ops;
     sb->flags = flags;
-    sb->dev = 0;
-    return 0;
+    return sys_devnum_alloc_anon(&sb->dev);
 }
 
 void vfs_super_block_unref(struct vfs_super_block* sb) {
     if (!refcount_dec(&sb->rc))
         return;
 
+    sys_devnum_free_anon(sb->dev);
     if (sb->ops && sb->ops->destroy)
         sb->ops->destroy(sb);
 }

@@ -12,6 +12,8 @@ kernel_sources += files(
     'pipe.c',
     'poll.c',
     'refs.c',
+    'sysfs.c',
+    'sysfs_devnum.c',
     'tmpfs.c',
 )
 

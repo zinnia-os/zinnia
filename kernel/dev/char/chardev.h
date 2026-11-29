@@ -44,6 +44,7 @@ void chardev_init(
 );
 void chardev_ref(struct chardev* dev);
 void chardev_unref(struct chardev* dev);
+errno_t chardev_open(struct chardev* dev, struct vfs_file* file);
 
 struct vfs_path devtmpfs_root();
 errno_t devtmpfs_add_chardev(const char* name, struct chardev* dev, mode_t mode);

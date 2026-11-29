@@ -3,7 +3,10 @@
 // anonfs is a virtual file system. It backs files that don't live in any other
 // file system, like pipes or unbound sockets.
 
+#include <fs/private.h>
+#include <fs/sysfs.h>
 #include <fs/vfs.h>
+#include <lib/assert.h>
 #include <lib/atomic.h>
 
 static const struct vfs_super_block_ops anon_super_ops = {};
@@ -16,6 +19,11 @@ static struct vfs_super_block anon_super = {
 static const struct vfs_node_ops anon_node_ops = {};
 
 static _Atomic(ino_t) anon_inode_counter = 1;
+
+void vfs_anon_init() {
+    errno_t status = sys_devnum_alloc_anon(&anon_super.dev);
+    assert(status == 0, "Unable to allocate the anonfs device number (%i)", status);
+}
 
 errno_t vfs_create_anon_inode(
     const struct vfs_file_ops* file_ops,
