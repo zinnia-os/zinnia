@@ -676,17 +676,3 @@ static void mem_cache_timers(struct boot_info*) {
 INIT_TASK(mem_cache_timers_stage, "mem.cache_timers", mem_cache_timers);
 INIT_DEPENDS(mem_cache_timers_stage, mem_cache_stage);
 INIT_DEPENDS(mem_cache_timers_stage, workqueue_stage);
-
-// TODO: Replace with actual virtual memory allocator.
-static _Atomic(size_t) mapping_offset = 0;
-
-uintptr_t vm_alloc(size_t length) {
-    uintptr_t base = mem_mapping_addr();
-    size_t offset = atomic_fetch_add(&mapping_offset, ROUND_UP(length, page_size()), ATOMIC_ACQUIRE);
-
-    return base + offset;
-}
-
-void vm_free(uintptr_t ptr, size_t length) {
-    // TODO
-}

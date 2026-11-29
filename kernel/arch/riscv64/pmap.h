@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 constexpr uint64_t ARCH_FLAG_VALID = 1 << 0;
@@ -21,11 +22,13 @@ constexpr uint64_t ARCH_SATP_MODE_SV48 = 9;
 constexpr uintptr_t ARCH_SV39_HHDM = 0xFFFF'FFC0'0000'0000;
 constexpr uintptr_t ARCH_SV39_PFNDB = 0xFFFF'FFE0'0000'0000;
 constexpr uintptr_t ARCH_SV39_MAPPING = 0xFFFF'FFE4'0000'0000;
+constexpr size_t ARCH_SV39_MAPPING_SIZE = 0x10'0000'0000;
 constexpr uintptr_t ARCH_SV39_USER_END = 0x0000'003F'FFFF'F000;
 
 constexpr uintptr_t ARCH_SV48_HHDM = 0xFFFF'8000'0000'0000;
 constexpr uintptr_t ARCH_SV48_PFNDB = 0xFFFF'A000'0000'0000;
 constexpr uintptr_t ARCH_SV48_MAPPING = 0xFFFF'C000'0000'0000;
+constexpr size_t ARCH_SV48_MAPPING_SIZE = 0x2000'0000'0000;
 constexpr uintptr_t ARCH_SV48_USER_END = 0x0000'7FFF'FFFF'F000;
 
 static inline uint64_t arch_satp_build(uint8_t levels, uint64_t root) {

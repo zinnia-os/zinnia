@@ -65,10 +65,3 @@ void page_wait(struct page* page);
 uintptr_t page_addr(struct page* page);
 struct page* page_from_addr(phys_t addr);
 
-// Allocator for virtual memory.
-struct vm_alloc {
-    uintptr_t start_page;
-    uintptr_t end_page;
-    uintptr_t next_fit;
-    hashmap(int, void);
-};

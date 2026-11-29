@@ -24,6 +24,10 @@ static inline uintptr_t arch_mem_mapping_addr() {
     return riscv_pmap_levels == 3 ? ARCH_SV39_MAPPING : ARCH_SV48_MAPPING;
 }
 
+static inline size_t arch_mem_mapping_size() {
+    return riscv_pmap_levels == 3 ? ARCH_SV39_MAPPING_SIZE : ARCH_SV48_MAPPING_SIZE;
+}
+
 static inline bool arch_mem_addr_is_user(uintptr_t addr) {
     return addr < (riscv_pmap_levels == 3 ? ARCH_SV39_USER_END : ARCH_SV48_USER_END);
 }

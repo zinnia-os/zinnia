@@ -21,6 +21,10 @@ static inline uintptr_t arch_mem_mapping_addr() {
     return 0xFFFF'C000'0000'0000;
 }
 
+static inline size_t arch_mem_mapping_size() {
+    return 0x2000'0000'0000;
+}
+
 static inline bool arch_mem_addr_is_user(uintptr_t addr) {
     return addr < 0x0000'7FFF'FFFF'F000;
 }

@@ -8,6 +8,7 @@ kernel_sources += files(
     'page.c',
     'stack.c',
     'usercopy.c',
+    'vmalloc.c',
     'vma.c',
     'vmo.c',
 )

@@ -20,3 +20,7 @@ static inline uintptr_t mem_pfndb_addr() {
 static inline uintptr_t mem_mapping_addr() {
     return arch_mem_mapping_addr();
 }
+
+static inline size_t mem_mapping_size() {
+    return arch_mem_mapping_size();
+}
