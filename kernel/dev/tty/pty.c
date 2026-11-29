@@ -6,11 +6,14 @@
 #include <lib/atomic.h>
 #include <lib/print.h>
 #include <lib/signal.h>
+#include <lib/tunable.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <zinnia/termios.h>
 
-constexpr size_t PTY_BUF_SIZE = 0x1000;
+static _Atomic(uint64_t) pty_buffer_size = 0x1000;
+
+TUNABLE("pty_buffer_size", &pty_buffer_size, 256, 1024 * 1024, nullptr);
 constexpr size_t PTY_IO_CHUNK = 256;
 
 struct pty {
@@ -298,7 +301,7 @@ static errno_t ptmx_open(struct chardev* dev, struct vfs_file* file) {
 
     char sys_name[16];
     ksnprintf(sys_name, sizeof(sys_name), "%u", pty->index);
-    status = ringbuf_init(&pty->master_buf, PTY_BUF_SIZE);
+    status = ringbuf_init(&pty->master_buf, atomic_load(&pty_buffer_size, ATOMIC_RELAXED));
     if (!status)
         status = tty_register_in(&pty->tty, pty_sys, sys_name, 0666);
     if (!status) {

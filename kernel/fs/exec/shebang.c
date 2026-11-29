@@ -4,12 +4,15 @@
 #include <fs/vfs.h>
 #include <lib/initgraph.h>
 #include <lib/process.h>
+#include <lib/tunable.h>
 #include <mem/alloc.h>
 #include <mem/vmo.h>
 #include <string.h>
 #include <zinnia/limits.h>
 
-constexpr size_t SHEBANG_MAX_DEPTH = 4;
+static _Atomic(uint32_t) shebang_max_depth = 4;
+
+TUNABLE("exec_max_shebang_depth", &shebang_max_depth, 1, 16, nullptr);
 
 static bool shebang_identify(struct vmo* obj) {
     char buffer[2];
@@ -25,7 +28,7 @@ static bool is_arg_start(const char* line, size_t i) {
 }
 
 static errno_t shebang_load(struct process* proc, struct exec_info* info, uintptr_t* out_ip, uintptr_t* out_sp) {
-    if (info->depth >= SHEBANG_MAX_DEPTH)
+    if (info->depth >= atomic_load(&shebang_max_depth, ATOMIC_RELAXED))
         return ELOOP;
 
     char* interp = mem_alloc(__PATH_MAX + 1, 0);

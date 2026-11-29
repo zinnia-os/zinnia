@@ -2,10 +2,13 @@
 
 #include <fs/private.h>
 #include <fs/vfs.h>
+#include <lib/tunable.h>
 #include <mem/alloc.h>
 #include <string.h>
 
-constexpr size_t MAX_SYMLINK_DEPTH = 40;
+static _Atomic(uint32_t) max_symlink_depth = 40;
+
+TUNABLE("vfs_max_symlink_depth", &max_symlink_depth, 1, 255, nullptr);
 
 // If `path` is a mount point, crosses into the root of the topmost mounted file system.
 // Returns a new reference.
@@ -177,7 +180,7 @@ static errno_t resolve_symlink(
             break;
         }
 
-        if (*symlink_depth >= MAX_SYMLINK_DEPTH || !node->ops->symlink.read_link) {
+        if (*symlink_depth >= atomic_load(&max_symlink_depth, ATOMIC_RELAXED) || !node->ops->symlink.read_link) {
             vfs_node_unref(node);
             status = ELOOP;
             break;
