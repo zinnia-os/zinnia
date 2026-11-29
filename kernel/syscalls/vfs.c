@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <dev/block/blockdev.h>
+#include <fs/epoll.h>
 #include <fs/eventfd.h>
 #include <fs/pipe.h>
 #include <fs/poll.h>
@@ -390,6 +391,20 @@ static struct syscall_ret do_sync(int fd, bool data_only) {
     ret.error = vfs_file_sync(file, data_only);
     vfs_file_unref(file);
     return ret;
+}
+
+constexpr size_t EPOLL_MAX_BATCH = 1024;
+
+static errno_t get_epoll(int fd, struct vfs_file** out) {
+    struct vfs_file* file = process_fd_get(self(), fd);
+    if (!file)
+        return EBADF;
+    if (!file_is_epoll(file)) {
+        vfs_file_unref(file);
+        return EINVAL;
+    }
+    *out = file;
+    return 0;
 }
 
 struct syscall_ret sys_preadv(int fd, const __user iovec_t* iov, size_t count, uint64_t offset) {
@@ -1437,5 +1452,118 @@ struct syscall_ret sys_fadvise(int fd, off_t offset, off_t length, int advice) {
     if (file->vnode->type == VNODE_FIFO)
         ret.error = ESPIPE;
     vfs_file_unref(file);
+    return ret;
+}
+
+struct syscall_ret sys_epoll_create(int flags) {
+    struct syscall_ret ret = {};
+
+    if (flags & ~O_CLOEXEC) {
+        ret.error = EINVAL;
+        return ret;
+    }
+
+    struct process* proc = self();
+    struct vfs_file* file;
+    ret.error = epoll_create(&proc->identity, &file);
+    if (ret.error)
+        return ret;
+
+    int fd = -1;
+    ret.error = process_fd_alloc(proc, file, flags & O_CLOEXEC, &fd);
+    vfs_file_unref(file);
+    if (!ret.error)
+        ret.value = fd;
+    return ret;
+}
+
+struct syscall_ret sys_epoll_ctl(int epfd, int op, int fd, const __user struct __epoll_event* event) {
+    struct syscall_ret ret = {};
+
+    if (epfd == fd) {
+        ret.error = EINVAL;
+        return ret;
+    }
+
+    struct __epoll_event ev = {};
+    if (op != EPOLL_CTL_DEL && !usercopy_read(&ev, event, sizeof(ev))) {
+        ret.error = EFAULT;
+        return ret;
+    }
+
+    if (ev.events & EPOLLEXCLUSIVE) {
+        // TODO
+        log_warn("epoll_ctl: EPOLLEXCLUSIVE is not supported\n");
+
+    struct vfs_file* epfile;
+    ret.error = get_epoll(epfd, &epfile);
+    if (ret.error)
+        return ret;
+
+    struct vfs_file* target = process_fd_get(self(), fd);
+    if (!target) {
+        vfs_file_unref(epfile);
+        ret.error = EBADF;
+        return ret;
+    }
+
+    ret.error = epoll_ctl(epfile, op, fd, target, &ev);
+    vfs_file_unref(target);
+    vfs_file_unref(epfile);
+    return ret;
+}
+
+struct syscall_ret sys_epoll_pwait(
+    int epfd,
+    __user struct __epoll_event* user_events,
+    int max_events,
+    int timeout_ms,
+    const __user sigset_t* sigmask
+) {
+    struct syscall_ret ret = {};
+
+    if (max_events <= 0) {
+        ret.error = EINVAL;
+        return ret;
+    }
+
+    sigset_t mask = 0;
+    if (sigmask && !usercopy_read(&mask, sigmask, sizeof(mask))) {
+        ret.error = EFAULT;
+        return ret;
+    }
+
+    struct vfs_file* epfile;
+    ret.error = get_epoll(epfd, &epfile);
+    if (ret.error)
+        return ret;
+
+    const size_t count = MIN((size_t)max_events, EPOLL_MAX_BATCH);
+    struct __epoll_event* events = mem_alloc(count * sizeof(*events), 0);
+    if (!events) {
+        vfs_file_unref(epfile);
+        ret.error = ENOMEM;
+        return ret;
+    }
+
+    uint64_t deadline;
+    if (timeout_ms > 0 && ckd_add(&deadline, clock_get_elapsed_ns(), (uint64_t)timeout_ms * 1'000'000))
+        deadline = UINT64_MAX;
+
+    struct task* task = percpu_get()->sched.current;
+    if (sigmask)
+        signal_set_restore_mask(task, mask);
+
+    size_t ready = 0;
+    ret.error = epoll_wait(epfile, events, count, timeout_ms > 0 ? &deadline : nullptr, timeout_ms == 0, &ready);
+    if (sigmask && ret.error != EINTR)
+        signal_restore_mask(task);
+    vfs_file_unref(epfile);
+
+    if (!ret.error && ready && !usercopy_write(user_events, events, ready * sizeof(*events)))
+        ret.error = EFAULT;
+    mem_free(events, count * sizeof(*events));
+    if (!ret.error)
+        ret.value = ready;
     return ret;
 }

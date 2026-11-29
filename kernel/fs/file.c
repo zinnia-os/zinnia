@@ -25,6 +25,7 @@ errno_t vfs_file_new(struct vfs_node* node, const struct vfs_path* path, enum op
     vfs_node_ref(node);
     atomic_init(&file->flags, flags);
     mutex_init(&file->lock);
+    tailq_init(&file->epoll_items);
 
     switch (node->type) {
     case VNODE_REGULAR:

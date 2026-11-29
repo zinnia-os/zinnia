@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <fs/epoll.h>
 #include <fs/private.h>
 #include <fs/sysfs.h>
 #include <fs/vfs.h>
@@ -265,6 +266,7 @@ void vfs_file_unref(struct vfs_file* file) {
     if (!refcount_dec(&file->rc))
         return;
 
+    epoll_file_released(file);
     if (file->ops && file->ops->release)
         file->ops->release(file);
     if (file->has_path)

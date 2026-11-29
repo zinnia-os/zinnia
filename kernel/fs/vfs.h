@@ -32,6 +32,7 @@
 struct vfs_mount;
 struct vfs_entry;
 struct vfs_path;
+struct epoll_item;
 struct vfs_node;
 struct vfs_file;
 struct vfs_super_block;
@@ -362,6 +363,8 @@ struct vfs_file {
 
     struct vfs_path path;
     bool has_path;
+
+    tailq_head(struct epoll_item) epoll_items;
 
     // Driver data.
     void* priv;
