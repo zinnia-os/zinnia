@@ -647,11 +647,18 @@ static void do_exit(int wait_status, int code, int info) {
     mutex_lock(&session_lock);
     struct tty* tty = proc->ctty;
     proc->ctty = nullptr;
-    if (tty && proc->sid == proc->pid)
+    pid_t hangup_pgrp = 0;
+    if (tty && proc->sid == proc->pid) {
+        hangup_pgrp = tty->pgrp;
         tty_detach_session_locked(tty);
+    }
     mutex_unlock(&session_lock);
     if (tty)
         tty_unref(tty);
+    if (hangup_pgrp) {
+        const struct sig_info info = signal_info_kernel();
+        signal_send_pgrp(hangup_pgrp, SIGHUP, &info);
+    }
     mutex_lock(&proc->lock);
     vfs_path_drop(proc->root);
     vfs_path_drop(proc->cwd);
