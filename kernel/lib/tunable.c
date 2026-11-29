@@ -2,9 +2,12 @@
 
 #define LOG_FMT(fmt) "tunable: " fmt
 
+#include <fs/sysfs.h>
 #include <lib/atomic.h>
+#include <lib/init.h>
 #include <lib/print.h>
 #include <lib/tunable.h>
+#include <mem/alloc.h>
 #include <stdcountof.h>
 #include <string.h>
 
@@ -194,3 +197,82 @@ void tunable_cmdline_option(const char* name, const char* value) {
     else if (status)
         log_warn("Ignoring invalid value \"%s\" for \"%s\" (%i)\n", value, name, status);
 }
+
+static errno_t attr_get(struct sys_node* node, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct tunable* tunable = sys_node_priv(node);
+    const size_t width = tunable_width(tunable);
+    const uint64_t value = tunable_get(tunable);
+
+    memcpy(buf, &value, width);
+    *out_len = width;
+    return 0;
+}
+
+static errno_t attr_set(struct sys_node* node, uint64_t index, size_t count, const void* buf, size_t len) {
+    const struct tunable* tunable = sys_node_priv(node);
+    const size_t width = tunable_width(tunable);
+
+    uint64_t value = 0;
+    memcpy(&value, buf, width);
+    // Sign-extend signed values to 64 bits.
+    if (tunable_signed(tunable)) {
+        const unsigned unused_bits = 64 - width * 8;
+        value = (uint64_t)((int64_t)(value << unused_bits) >> unused_bits);
+    }
+
+    return tunable_set(tunable, value);
+}
+
+static const struct sys_attr_ops tunable_attr_ops = {
+    .get = attr_get,
+    .set = attr_set,
+};
+
+static const struct sys_attr_ops tunable_attr_ro_ops = {
+    .get = attr_get,
+};
+
+[[__init]]
+static void tunable_sysfs_init(struct boot_info* info) {
+    for (const struct tunable** it = __ld_tunables_start; it < __ld_tunables_end; it++) {
+        const struct tunable* tunable = *it;
+        if (tunable->flags & TUNABLE_HIDDEN)
+            continue;
+
+        struct sys_attr* attr = mem_alloc(sizeof(*attr), 0);
+        if (!attr) {
+            log_warn("Unable to publish \"%s\" in /sys/kernel\n", tunable->name);
+            continue;
+        }
+
+        static const enum sys_attr_type attr_types[] = {
+            [TUNABLE_U8] = SYS_U8,
+            [TUNABLE_U16] = SYS_U16,
+            [TUNABLE_U32] = SYS_U32,
+            [TUNABLE_U64] = SYS_U64,
+            [TUNABLE_I8] = SYS_I8,
+            [TUNABLE_I16] = SYS_I16,
+            [TUNABLE_I32] = SYS_I32,
+            [TUNABLE_I64] = SYS_I64,
+            [TUNABLE_BOOL] = SYS_BOOL,
+        };
+
+        const bool read_only = tunable->flags & TUNABLE_BOOT;
+        *attr = (struct sys_attr){
+            .name = tunable->name,
+            .type = attr_types[tunable->type],
+            .mode = read_only ? 0444 : 0644,
+            .size = tunable_width(tunable),
+            .ops = read_only ? &tunable_attr_ro_ops : &tunable_attr_ops,
+        };
+
+        errno_t status = sys_attr_create(sys_kernel_node(), attr, (void*)tunable, nullptr);
+        if (status) {
+            log_warn("Unable to publish \"%s\" in /sys/kernel (%i)\n", tunable->name, status);
+            mem_free(attr, sizeof(*attr));
+        }
+    }
+}
+
+INIT_TASK(tunable_sysfs_stage, "lib.tunable.sysfs", tunable_sysfs_init);
+INIT_DEPENDS(tunable_sysfs_stage, sysfs_stage);
