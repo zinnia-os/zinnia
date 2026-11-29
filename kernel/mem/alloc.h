@@ -29,6 +29,8 @@ void mem_free(void* buf, size_t size);
 
 errno_t mem_phys_alloc(size_t num_pages, enum alloc_flags flags, phys_t* out);
 errno_t mem_phys_free(phys_t start, size_t num_pages);
+size_t mem_phys_total_pages();
+size_t mem_phys_free_pages();
 
 struct page;
 

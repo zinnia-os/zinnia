@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <lib/assert.h>
+#include <lib/atomic.h>
 #include <lib/compiler.h>
 #include <lib/initgraph.h>
 #include <lib/panic.h>
@@ -24,7 +25,16 @@ errno_t mem_phys_free(phys_t start, size_t num_pages) {
 
 static struct page* pmm_head = nullptr;
 static struct spinlock pmm_lock = {0};
-static size_t pmm_total_free = 0;
+static _Atomic(size_t) pmm_total_free = 0;
+static size_t pmm_total = 0;
+
+size_t mem_phys_total_pages() {
+    return pmm_total;
+}
+
+size_t mem_phys_free_pages() {
+    return atomic_load(&pmm_total_free, ATOMIC_RELAXED);
+}
 
 static errno_t freelist_alloc(size_t num_pages, enum alloc_flags flags, phys_t* out) {
     const size_t pgsz = page_size();
@@ -93,7 +103,7 @@ static errno_t freelist_alloc(size_t num_pages, enum alloc_flags flags, phys_t* 
     return ENOMEM;
 
 success:
-    pmm_total_free -= num_pages;
+    atomic_fetch_sub(&pmm_total_free, num_pages, ATOMIC_RELAXED);
     spin_unlock(&pmm_lock);
 
     // If the NOZERO flag is *not* specified, zero memory.
@@ -137,7 +147,7 @@ static errno_t freelist_free(phys_t addr, size_t num_pages) {
     spin_lock(&pmm_lock);
 
     freelist_insert(&vm_pfndb[addr / page_size()], num_pages);
-    pmm_total_free += num_pages;
+    atomic_fetch_add(&pmm_total_free, num_pages, ATOMIC_RELAXED);
 
     spin_unlock(&pmm_lock);
     return 0;
@@ -183,10 +193,11 @@ void mem_phys_init(struct boot_info* info) {
 
         const size_t num_pages = map[i].length / page_size();
         freelist_insert(&vm_pfndb[map[i].address / page_size()], num_pages);
-        pmm_total_free += num_pages;
+        atomic_fetch_add(&pmm_total_free, num_pages, ATOMIC_RELAXED);
+        pmm_total += num_pages;
     }
 
-    const size_t free_bytes = (pmm_total_free * page_size());
+    const size_t free_bytes = mem_phys_free_pages() * page_size();
     log("freelist: Total available memory: %zu MiB\n", free_bytes / 1024 / 1024);
 }
 INIT_TASK(mem_phys_stage, "mem.phys_init", mem_phys_init);
