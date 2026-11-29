@@ -63,6 +63,9 @@ errno_t vma_find_free(struct vma* v, uintptr_t hint, size_t len, uintptr_t* out)
 
 bool vma_range_mapped(struct vma* v, uintptr_t vaddr, size_t size);
 
+size_t vma_virtual_size(struct vma* v);
+size_t vma_resident_size(struct vma* v);
+
 // Remove any mappings in the given address range.
 errno_t vma_unmap(struct vma* v, uintptr_t vaddr, size_t size);
 

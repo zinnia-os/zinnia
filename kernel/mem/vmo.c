@@ -26,6 +26,22 @@ void vmo_init(struct vmo* vmo, const struct vmo_pager_ops* pager) {
     vmo->cache = CACHE_ANY;
 }
 
+static const struct vmo_pager_ops anon_pager;
+static _Atomic(size_t) cached_pages;
+
+static void cache_account(struct vmo* vmo, bool add) {
+    if (vmo->pager == &anon_pager)
+        return;
+    if (add)
+        atomic_fetch_add(&cached_pages, 1, ATOMIC_RELAXED);
+    else
+        atomic_fetch_sub(&cached_pages, 1, ATOMIC_RELAXED);
+}
+
+size_t vmo_cached_pages() {
+    return atomic_load(&cached_pages, ATOMIC_RELAXED);
+}
+
 void vmo_ref(struct vmo* obj) {
     refcount_inc(&obj->rc);
 }
@@ -37,6 +53,7 @@ static void release_pages(struct vmo* vmo) {
     while ((found = radix_gang_lookup(&vmo->pages, 0, countof(batch), (void**)batch, indices)) != 0) {
         for (size_t i = 0; i < found; i++) {
             radix_remove(&vmo->pages, indices[i]);
+            cache_account(vmo, false);
             page_unhold(batch[i]);
         }
     }
@@ -105,6 +122,8 @@ static errno_t fill(struct vmo* vmo, uint64_t index, enum vmo_access access, str
             status = radix_insert(&vmo->pages, index + i, page);
             if (status)
                 page_unhold(page);
+            else
+                cache_account(vmo, true);
         }
         if (status) {
             if (i == 0) {
@@ -129,6 +148,7 @@ static errno_t fill(struct vmo* vmo, uint64_t index, enum vmo_access access, str
     for (size_t i = 0; i < count; i++) {
         if (status || i >= valid) {
             radix_remove(&vmo->pages, index + i);
+            cache_account(vmo, false);
             page_unbusy(pages[i]);
             page_unhold(pages[i]);
             continue;
@@ -386,6 +406,7 @@ void vmo_truncate(struct vmo* vmo, uint64_t length) {
         }
         vma_object_remove_page(vmo, index, page_addr(page), false);
         radix_remove(&vmo->pages, index);
+        cache_account(vmo, false);
         page_unbusy(page);
         page_unhold(page);
         first = index + 1;

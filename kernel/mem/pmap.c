@@ -129,6 +129,8 @@ errno_t pmap_map(struct pmap* pt, uintptr_t vaddr, phys_t paddr, enum pte_flags 
     if (pte_is_present(pte)) {
         pte_clear(pte);
         pte_flush(vaddr);
+    } else if (pt->is_user) {
+        atomic_fetch_add(&pt->resident, 1, ATOMIC_RELAXED);
     }
     pte_write(pte, pte_build(paddr, flags, cache));
 
@@ -149,6 +151,8 @@ errno_t pmap_unmap(struct pmap* pt, uintptr_t vaddr) {
 
     pte_clear(pte);
     pte_flush(vaddr);
+    if (pt->is_user)
+        atomic_fetch_sub(&pt->resident, 1, ATOMIC_RELAXED);
 
 fail:
     spin_unlock(&pt->lock);

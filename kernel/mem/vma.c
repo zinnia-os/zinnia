@@ -754,3 +754,16 @@ errno_t vma_fork(struct vma* src, struct vma** out) {
     *out = dst;
     return 0;
 }
+
+size_t vma_virtual_size(struct vma* v) {
+    size_t pages = 0;
+    rwlock_read_lock(&v->lock);
+    for (struct vma_mapping* m = tailq_first(&v->mappings); m; m = tailq_next(m, link))
+        pages += m->end_page - m->start_page;
+    rwlock_read_unlock(&v->lock);
+    return pages * page_size();
+}
+
+size_t vma_resident_size(struct vma* v) {
+    return atomic_load(&v->pmap.resident, ATOMIC_RELAXED) * page_size();
+}

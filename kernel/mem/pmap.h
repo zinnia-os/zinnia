@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <lib/atomic.h>
 #include <lib/errno.h>
 #include <lib/spin.h>
 #include <lib/utils.h>
@@ -30,6 +31,7 @@ struct pmap {
     phys_t root;
     struct spinlock lock;
     bool is_user;
+    _Atomic(size_t) resident;
 };
 
 errno_t pmap_new_kernel(struct pmap* pt, enum alloc_flags flags);

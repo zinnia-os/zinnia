@@ -46,6 +46,7 @@ void vmo_ref(struct vmo* obj);
 void vmo_unref(struct vmo* obj);
 
 errno_t vmo_new_anon(struct vmo** out);
+size_t vmo_cached_pages();
 errno_t vmo_get_page(struct vmo* vmo, uint64_t index, enum vmo_access access, struct page** out);
 void vmo_put_page(struct page* page);
 
