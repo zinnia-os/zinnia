@@ -9,11 +9,14 @@
 #include <lib/ringbuf.h>
 #include <lib/sched.h>
 #include <lib/signal.h>
+#include <lib/tunable.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <zinnia/ioctls.h>
 
-constexpr size_t PIPE_CAPACITY = 0x10000;
+static _Atomic(uint64_t) pipe_capacity = 0x10000;
+
+TUNABLE("pipe_capacity", &pipe_capacity, __PIPE_BUF, 16 * 1024 * 1024, nullptr);
 
 struct pipe {
     mutex_t lock;
@@ -34,7 +37,7 @@ static errno_t pipe_new(struct pipe** out) {
     if (!pipe)
         return ENOMEM;
 
-    errno_t status = ringbuf_init(&pipe->buffer, PIPE_CAPACITY);
+    errno_t status = ringbuf_init(&pipe->buffer, atomic_load(&pipe_capacity, ATOMIC_RELAXED));
     if (status) {
         mem_free(pipe, sizeof(*pipe));
         return status;
