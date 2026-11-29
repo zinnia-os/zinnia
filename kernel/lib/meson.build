@@ -36,6 +36,7 @@ kernel_sources += files(
     'stdlib.c',
     'string.c',
     'timer.c',
+    'tunable.c',
     'turnstile.c',
     'unwind.c',
     'workqueue.c',

@@ -45,6 +45,11 @@ SECTIONS
         __ld_mod_entry_end = .;
 
         . = ALIGN(8);
+        __ld_tunables_start = .;
+        KEEP(*(.tunables))
+        __ld_tunables_end = .;
+
+        . = ALIGN(8);
         __ld_initgraph_nodes_start = .;
         KEEP(*(.initgraph.nodes))
         __ld_initgraph_nodes_end = .;

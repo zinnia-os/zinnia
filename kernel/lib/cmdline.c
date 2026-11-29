@@ -2,7 +2,9 @@
 
 #include <lib/cmdline.h>
 #include <lib/init.h>
+#include <lib/print.h>
 #include <lib/stdlib.h>
+#include <lib/tunable.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -106,6 +108,11 @@ void cmdline_parse_buf(
             }
             opt++;
         }
+
+        // If an option starts with "kernel." it is a tunable value and needs special handling.
+        constexpr char tunable_prefix[] = "kernel.";
+        if (opt == end && value && !strncmp(name, tunable_prefix, sizeof(tunable_prefix) - 1))
+            tunable_cmdline_option(name + sizeof(tunable_prefix) - 1, value);
 
         if (idx >= len)
             break;

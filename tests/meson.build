@@ -87,7 +87,7 @@ qemu = [
 
 test_images = {
     'kernel': {
-        'cmdline': 'ktest=1',
+        'cmdline': 'ktest=1 kernel.ktest_boot=0x1234 kernel.ktest_missing=1',
         'files': [],
     },
     'user': {
