@@ -57,14 +57,9 @@ static struct __utsname uname_buf = {
 };
 
 static struct process_rlimit* rlimit_of(struct process* proc, int resource) {
-    switch (resource) {
-    case __RLIMIT_NOFILE:
-        return &proc->limit_nofile;
-    case __RLIMIT_CORE:
-        return &proc->limit_core;
-    default:
+    if (resource < 0 || resource >= __RLIMIT_NLIMITS)
         return nullptr;
-    }
+    return &proc->limits[resource];
 }
 
 constexpr size_t ENTROPY_MAX = 256;
@@ -343,7 +338,8 @@ struct syscall_ret sys_setrlimit(int resource, const __user struct __rlimit* rli
         ret.error = EINVAL;
         return ret;
     }
-    if (resource == __RLIMIT_NOFILE && value.rlim_max > PROCESS_MAX_FDS && value.rlim_max != __RLIM_INFINITY) {
+    if (resource == __RLIMIT_NOFILE && value.rlim_max > atomic_load(&process_max_fds, ATOMIC_RELAXED) &&
+        value.rlim_max != __RLIM_INFINITY) {
         ret.error = EPERM;
         return ret;
     }

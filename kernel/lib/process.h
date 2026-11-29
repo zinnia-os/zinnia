@@ -19,8 +19,8 @@
 #include <zinnia/resource.h>
 
 constexpr size_t PROCESS_INITIAL_FDS = 64;
-constexpr size_t PROCESS_DEFAULT_FDS = 1024;
-constexpr size_t PROCESS_MAX_FDS = 1 << 20;
+extern _Atomic(uint64_t) process_default_fds;
+extern _Atomic(uint64_t) process_max_fds;
 
 struct task;
 struct tty;
@@ -79,8 +79,7 @@ struct process {
     struct tty* ctty;
 
     struct process_signals signals;
-    struct process_rlimit limit_nofile;
-    struct process_rlimit limit_core;
+    struct process_rlimit limits[__RLIMIT_NLIMITS];
 
     mutex_t files_lock;
     struct fd_table files;

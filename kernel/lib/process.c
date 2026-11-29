@@ -13,11 +13,13 @@
 #include <lib/process.h>
 #include <lib/rwlock.h>
 #include <lib/sched.h>
+#include <lib/tunable.h>
 #include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/vma.h>
 #include <mem/vmo.h>
 #include <syscalls/syscall.h>
+#include <stdcountof.h>
 #include <string.h>
 #include <zinnia/wait.h>
 
@@ -119,7 +121,7 @@ static errno_t fd_table_grow(struct fd_table* t, size_t fd) {
     size_t capacity = MAX(PROCESS_INITIAL_FDS, t->capacity);
     while (capacity <= fd)
         capacity *= 2;
-    return fd_table_resize(t, MIN(capacity, PROCESS_MAX_FDS));
+    return fd_table_resize(t, MIN(capacity, atomic_load(&process_max_fds, ATOMIC_RELAXED)));
 }
 
 static size_t fd_find_free(struct fd_table* t, size_t start) {
@@ -316,8 +318,14 @@ static errno_t process_alloc(struct process* parent, struct process** out) {
         proc->cwd = vfs_get_root();
         proc->umask = 022;
         proc->pgid = proc->pid;
-        rlimit_init(&proc->limit_nofile, PROCESS_DEFAULT_FDS, PROCESS_MAX_FDS);
-        rlimit_init(&proc->limit_core, 0, __RLIM_INFINITY);
+        for (size_t i = 0; i < countof(proc->limits); i++)
+            rlimit_init(&proc->limits[i], __RLIM_INFINITY, __RLIM_INFINITY);
+        rlimit_init(
+            &proc->limits[__RLIMIT_NOFILE],
+            atomic_load(&process_default_fds, ATOMIC_RELAXED),
+            atomic_load(&process_max_fds, ATOMIC_RELAXED)
+        );
+        rlimit_init(&proc->limits[__RLIMIT_CORE], 0, __RLIM_INFINITY);
         signal_process_init(proc, nullptr);
         *out = proc;
         return 0;
@@ -328,8 +336,8 @@ static errno_t process_alloc(struct process* parent, struct process** out) {
     proc->cwd = vfs_path_clone(parent->cwd);
     proc->umask = parent->umask;
     proc->nice = parent->nice;
-    rlimit_init(&proc->limit_nofile, atomic_load(&parent->limit_nofile.cur, ATOMIC_RELAXED), parent->limit_nofile.max);
-    rlimit_init(&proc->limit_core, atomic_load(&parent->limit_core.cur, ATOMIC_RELAXED), parent->limit_core.max);
+    for (size_t i = 0; i < countof(proc->limits); i++)
+        rlimit_init(&proc->limits[i], atomic_load(&parent->limits[i].cur, ATOMIC_RELAXED), parent->limits[i].max);
     const errno_t status = ident_copy(&proc->identity, &parent->identity);
     mutex_unlock(&parent->lock);
     if (status) {
@@ -349,6 +357,20 @@ static errno_t process_alloc(struct process* parent, struct process** out) {
     *out = proc;
     return 0;
 }
+_Atomic(uint64_t) process_default_fds = 1024;
+_Atomic(uint64_t) process_max_fds = 1 << 20;
+
+static errno_t validate_default_fds(uint64_t value) {
+    return value <= atomic_load(&process_max_fds, ATOMIC_RELAXED) ? 0 : EINVAL;
+}
+
+static errno_t validate_max_fds(uint64_t value) {
+    return value >= atomic_load(&process_default_fds, ATOMIC_RELAXED) ? 0 : EINVAL;
+}
+
+TUNABLE("process_default_fds", &process_default_fds, 3, 1 << 24, validate_default_fds);
+TUNABLE("process_max_fds", &process_max_fds, PROCESS_INITIAL_FDS, 1 << 24, validate_max_fds);
+
 static void process_publish(struct process* parent, struct process* proc) {
     rwlock_write_lock(&pid_lock);
     errno_t status = hashmap_insert(&pid_table, proc->pid, proc, hashmap_hash_default, hashmap_eq_default);
@@ -1029,7 +1051,10 @@ errno_t process_fd_alloc(struct process* proc, struct vfs_file* file, bool cloex
 }
 
 size_t process_fd_limit(struct process* proc) {
-    return MIN((size_t)PROCESS_MAX_FDS, (size_t)atomic_load(&proc->limit_nofile.cur, ATOMIC_RELAXED));
+    return MIN(
+        (size_t)atomic_load(&process_max_fds, ATOMIC_RELAXED),
+        (size_t)atomic_load(&proc->limits[__RLIMIT_NOFILE].cur, ATOMIC_RELAXED)
+    );
 }
 
 errno_t process_fd_alloc_min(struct process* proc, struct vfs_file* file, int min_fd, bool cloexec, int* out_fd) {
