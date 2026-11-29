@@ -76,6 +76,7 @@ struct sig_info {
     uintptr_t addr;
     int status;
     uintptr_t value;
+    int timer_id;
 };
 
 struct sig_queue {
@@ -134,6 +135,7 @@ bool signal_blocked_or_ignored(struct task* task, signal_t sig);
 
 // Queue `sig` on `proc` and wake a thread that doesn't block it.
 bool signal_send(struct process* proc, signal_t sig, const struct sig_info* info);
+bool signal_send_timer(struct process* proc, signal_t sig, const struct sig_info* info);
 void signal_send_task(struct task* task, signal_t sig, const struct sig_info* info);
 bool signal_send_thread(struct process* proc, size_t tid, signal_t sig, const struct sig_info* info);
 

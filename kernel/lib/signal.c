@@ -74,6 +74,11 @@ static signal_t queue_take(struct sig_queue* queue, sigset_t allowed, struct sig
     return sig;
 }
 
+static void note_taken(struct process* proc, signal_t sig, const struct sig_info* info) {
+    if (sig && info->code == __SI_TIMER && info->timer_id)
+        ptimer_signal_taken(proc, info->timer_id);
+}
+
 static void discard_everywhere_locked(struct process* proc, sigset_t set) {
     queue_discard(&proc->signals.shared, set);
     spin_lock(&proc->tasks_lock);
@@ -246,6 +251,19 @@ bool signal_send(struct process* proc, signal_t sig, const struct sig_info* info
     return do_send(proc, -1, sig, info);
 }
 
+bool signal_send_timer(struct process* proc, signal_t sig, const struct sig_info* info) {
+    struct process_signals* s = &proc->signals;
+    spin_lock(&s->lock);
+    const struct sig_info* queued = &s->shared.info[sig - 1];
+    const bool pending = (atomic_load(&s->shared.pending, ATOMIC_RELAXED) & sig_bit(sig)) &&
+        queued->code == __SI_TIMER && queued->timer_id == info->timer_id;
+    spin_unlock(&s->lock);
+    if (pending)
+        return false;
+    do_send(proc, -1, sig, info);
+    return true;
+}
+
 bool signal_send_thread(struct process* proc, size_t tid, signal_t sig, const struct sig_info* info) {
     return do_send(proc, tid, sig, info);
 }
@@ -300,6 +318,7 @@ signal_t signal_dequeue(struct task* task, sigset_t set, struct sig_info* out_in
     signal_t sig = queue_take(&task->signals.queue, set, &info);
     if (!sig)
         sig = queue_take(&s->shared, set, &info);
+    note_taken(task->process, sig, &info);
     spin_unlock(&s->lock);
     if (sig && out_info)
         *out_info = info;
@@ -373,6 +392,7 @@ void signal_deliver(arch_context_t* ctx, const arch_syscall_restart_t* restart) 
         signal_t sig = queue_take(&task->signals.queue, allowed, &info);
         if (!sig)
             sig = queue_take(&s->shared, allowed, &info);
+        note_taken(proc, sig, &info);
 
         if (!sig) {
             if (task->signals.restore_mask) {

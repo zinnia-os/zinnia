@@ -24,6 +24,7 @@ kernel_sources += files(
     'percpu.c',
     'print.c',
     'process.c',
+    'ptimer.c',
     'radix.c',
     'random.c',
     'ringbuf.c',

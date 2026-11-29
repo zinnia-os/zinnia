@@ -174,6 +174,7 @@ static void process_init_common(struct process* proc) {
     mutex_init(&proc->lock);
     mutex_init(&proc->files_lock);
     vec_init(&proc->identity.groups);
+    ptimer_set_init(&proc->ptimers);
 }
 
 struct process* process_kernel() {
@@ -570,6 +571,7 @@ static errno_t do_exec(
     close_files(proc, true);
     proc->did_exec = true;
     signal_exec(proc, self);
+    ptimer_clear(proc);
 
     vma_ref(space);
     mutex_lock(&proc->lock);
@@ -663,6 +665,7 @@ static void do_exit(int wait_status, int code, int info) {
         sched_exit();
 
     signal_process_fini(proc);
+    ptimer_clear(proc);
     close_files(proc, false);
 
     // Drop the controlling terminal, and detach it from the session if we lead it.

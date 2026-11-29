@@ -8,6 +8,7 @@
 #include <lib/percpu.h>
 #include <lib/print.h>
 #include <lib/process.h>
+#include <lib/ptimer.h>
 #include <lib/random.h>
 #include <lib/sched.h>
 #include <lib/signal.h>
@@ -27,6 +28,7 @@
 #include <zinnia/limits.h>
 #include <zinnia/reboot.h>
 #include <zinnia/resource.h>
+#include <zinnia/signal.h>
 #include <zinnia/time.h>
 #include <zinnia/unistd.h>
 #include <zinnia/utsname.h>
@@ -93,6 +95,52 @@ static struct __itimerval current_itimer(struct process* proc) {
         .it_interval = time_tv_from_nano(interval),
         .it_value = time_tv_from_nano(ROUND_UP(value, 1'000)),
     };
+}
+
+bool timer_clock_valid(uintptr_t clock) {
+    switch (clock) {
+    case __CLOCK_REALTIME:
+    case __CLOCK_MONOTONIC:
+    case __CLOCK_MONOTONIC_RAW:
+    case __CLOCK_REALTIME_COARSE:
+    case __CLOCK_MONOTONIC_COARSE:
+    case __CLOCK_BOOTTIME:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static errno_t read_sigevent(const __user struct __sigevent* evp, struct ptimer_event* out) {
+    struct __sigevent ev;
+    if (!usercopy_read(&ev, evp, sizeof(ev)))
+        return EFAULT;
+
+    switch (ev.sigev_notify) {
+    case __SIGEV_NONE:
+        *out = (struct ptimer_event){.notify = false};
+        return 0;
+    case __SIGEV_SIGNAL:
+        if (!sig_valid(ev.sigev_signo))
+            return EINVAL;
+        *out = (struct ptimer_event){
+            .notify = true,
+            .signo = ev.sigev_signo,
+            .value = (uintptr_t)ev.sigev_value.sival_ptr,
+        };
+        return 0;
+    case __SIGEV_THREAD:
+        return ENOTSUP;
+    default:
+        return EINVAL;
+    }
+}
+
+static errno_t timer_id(uintptr_t id, int* out) {
+    if (id == 0 || id > INT32_MAX)
+        return EINVAL;
+    *out = (int)id;
+    return 0;
 }
 
 struct syscall_ret sys_archctl(uintptr_t op, uintptr_t arg) {
@@ -248,6 +296,120 @@ struct syscall_ret sys_futex_wake(__user int* pointer, uint32_t count) {
     }
     struct task* task = percpu_get()->sched.current;
     ret.value = futex_wake(task->space, (uintptr_t)pointer, count);
+    return ret;
+}
+
+struct syscall_ret sys_timer_create(uintptr_t clock, const __user struct __sigevent* evp, __user uintptr_t* res) {
+    struct syscall_ret ret = {};
+
+    if (!timer_clock_valid(clock)) {
+        ret.error = EINVAL;
+        return ret;
+    }
+
+    struct ptimer_event event;
+    if (evp) {
+        ret.error = read_sigevent(evp, &event);
+        if (ret.error)
+            return ret;
+    }
+
+    struct process* proc = self();
+    int id;
+    ret.error = ptimer_create(proc, clock_is_realtime(clock), evp ? &event : nullptr, &id);
+    if (ret.error)
+        return ret;
+
+    const uintptr_t value = id;
+    if (!usercopy_write(res, &value, sizeof(value))) {
+        ptimer_delete(proc, id);
+        ret.error = EFAULT;
+        return ret;
+    }
+    return ret;
+}
+
+struct syscall_ret sys_timer_set(
+    uintptr_t timer,
+    int flags,
+    const __user struct __itimerspec* new_value,
+    __user struct __itimerspec* old
+) {
+    struct syscall_ret ret = {};
+
+    int id;
+    ret.error = timer_id(timer, &id);
+    if (ret.error)
+        return ret;
+
+    struct __itimerspec next;
+    if (!usercopy_read(&next, new_value, sizeof(next))) {
+        ret.error = EFAULT;
+        return ret;
+    }
+
+    uint64_t value, interval;
+    ret.error = time_to_nano(&next.it_value, &value);
+    if (!ret.error)
+        ret.error = time_to_nano(&next.it_interval, &interval);
+    if (ret.error)
+        return ret;
+
+    uint64_t old_value, old_interval;
+    ret.error = ptimer_settime(self(), id, flags & __TIMER_ABSTIME, value, interval, &old_value, &old_interval);
+    if (ret.error)
+        return ret;
+
+    const struct __itimerspec previous = time_itimer_from_nano(old_value, old_interval);
+    if (old && !usercopy_write(old, &previous, sizeof(previous))) {
+        ret.error = EFAULT;
+        return ret;
+    }
+    return ret;
+}
+
+struct syscall_ret sys_timer_get(uintptr_t timer, __user struct __itimerspec* curr) {
+    struct syscall_ret ret = {};
+
+    int id;
+    ret.error = timer_id(timer, &id);
+    if (ret.error)
+        return ret;
+
+    uint64_t value, interval;
+    ret.error = ptimer_gettime(self(), id, &value, &interval);
+    if (ret.error)
+        return ret;
+
+    const struct __itimerspec spec = time_itimer_from_nano(value, interval);
+    if (!usercopy_write(curr, &spec, sizeof(spec)))
+        ret.error = EFAULT;
+    return ret;
+}
+
+struct syscall_ret sys_timer_delete(uintptr_t timer) {
+    struct syscall_ret ret = {};
+
+    int id;
+    ret.error = timer_id(timer, &id);
+    if (ret.error)
+        return ret;
+    ret.error = ptimer_delete(self(), id);
+    return ret;
+}
+
+struct syscall_ret sys_timer_getoverrun(uintptr_t timer) {
+    struct syscall_ret ret = {};
+
+    int id;
+    ret.error = timer_id(timer, &id);
+    if (ret.error)
+        return ret;
+
+    int overrun = 0;
+    ret.error = ptimer_getoverrun(self(), id, &overrun);
+    if (!ret.error)
+        ret.value = overrun;
     return ret;
 }
 

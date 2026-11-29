@@ -1494,6 +1494,7 @@ struct syscall_ret sys_epoll_ctl(int epfd, int op, int fd, const __user struct _
     if (ev.events & EPOLLEXCLUSIVE) {
         // TODO
         log_warn("epoll_ctl: EPOLLEXCLUSIVE is not supported\n");
+    }
 
     struct vfs_file* epfile;
     ret.error = get_epoll(epfd, &epfile);

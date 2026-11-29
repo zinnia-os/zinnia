@@ -9,6 +9,7 @@
 #include <lib/condvar.h>
 #include <lib/errno.h>
 #include <lib/mutex.h>
+#include <lib/ptimer.h>
 #include <lib/refcount.h>
 #include <lib/signal.h>
 #include <lib/spin.h>
@@ -79,6 +80,7 @@ struct process {
     struct tty* ctty;
 
     struct process_signals signals;
+    struct ptimer_set ptimers;
     struct process_rlimit limits[__RLIMIT_NLIMITS];
 
     mutex_t files_lock;

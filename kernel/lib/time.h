@@ -43,3 +43,7 @@ static inline errno_t time_tv_to_nano(const timeval_t* tv, uint64_t* out) {
         *out = UINT64_MAX;
     return 0;
 }
+
+static inline struct __itimerspec time_itimer_from_nano(uint64_t value, uint64_t interval) {
+    return (struct __itimerspec){.it_interval = time_from_nano(interval), .it_value = time_from_nano(value)};
+}

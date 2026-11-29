@@ -20,6 +20,7 @@ errno_t copy_user_path(const __user char* path, char** out);
 errno_t copy_user_string(const __user char* str, size_t max, char** out);
 errno_t copy_iovecs(const __user iovec_t* iov, size_t count, iovec_t* buf, iovec_iter_t* out);
 
+bool timer_clock_valid(uintptr_t clock);
 bool clock_is_realtime(uintptr_t clock);
 
 bool can_signal(struct process* sender, struct process* target, signal_t sig);
