@@ -6,15 +6,12 @@
 #include <mem/page.h>
 #include <string.h>
 
-constexpr uint32_t RAM_MAJOR = 1;
 constexpr size_t RAM_LBA_SIZE = 512;
 
 struct ramdisk {
     struct blockdev blk;
     phys_t base;
 };
-
-static atomic_uint next_minor;
 
 static errno_t ramdisk_submit(struct blockdev* blk, struct bio* bio) {
     struct ramdisk* ram = containerof(blk, struct ramdisk, blk);
@@ -58,14 +55,7 @@ errno_t ramdisk_new(phys_t base, size_t length, struct blockdev** out) {
     if (!ram)
         return ENOMEM;
 
-    blockdev_init(
-        &ram->blk,
-        &ramdisk_ops,
-        RAM_MAJOR,
-        atomic_fetch_add(&next_minor, 1, ATOMIC_RELAXED),
-        RAM_LBA_SIZE,
-        length / RAM_LBA_SIZE
-    );
+    blockdev_init(&ram->blk, &ramdisk_ops, RAM_LBA_SIZE, length / RAM_LBA_SIZE);
     ram->base = base;
     *out = &ram->blk;
     return 0;

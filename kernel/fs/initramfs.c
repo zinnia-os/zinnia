@@ -290,14 +290,14 @@ void initramfs_load_boot_modules(struct boot_info* info) {
             struct blockdev* disk;
             errno_t status = ramdisk_new(file->data, file->length, &disk);
             if (!status) {
-                status = blockdev_register(name, disk);
+                status = blockdev_register(name, disk, nullptr);
                 blockdev_unref(disk);
             }
             if (status) {
                 log_warn("initramfs: Unable to expose module \"%s\" as a RAM disk (%i)\n", file->path, status);
                 continue;
             }
-            log("initramfs: Exposed module \"%s\" as RAM disk /dev/block/%s\n", file->path, name);
+            log("initramfs: Exposed module \"%s\" as RAM disk /sys/block/%s\n", file->path, name);
             ramdisk_index++;
             continue;
         }

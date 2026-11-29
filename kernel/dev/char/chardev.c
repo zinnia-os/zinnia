@@ -1,19 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <dev/char/chardev.h>
-#include <dev/char/devctl.h>
+#include <fs/ident.h>
+#include <fs/sysfs.h>
+#include <lib/assert.h>
 
-void chardev_init(
-    struct chardev* dev,
-    const struct chardev_ops* ops,
-    const struct vfs_file_ops* file_ops,
-    uint32_t major,
-    uint32_t minor
-) {
+void chardev_init(struct chardev* dev, const struct chardev_ops* ops, const struct vfs_file_ops* file_ops) {
     refcount_init(&dev->rc);
     dev->ops = ops;
     dev->file_ops = file_ops;
-    dev->dev = dev_make(major, minor);
+    dev->dev = 0;
 }
 
 void chardev_ref(struct chardev* dev) {
@@ -32,39 +28,16 @@ errno_t chardev_open(struct chardev* dev, struct vfs_file* file) {
     return 0;
 }
 
-static errno_t chardev_node_open(struct vfs_node* node, struct vfs_file* file) {
-    return chardev_open(node->priv, file);
-}
-
-static void chardev_node_destroy(struct vfs_node* node) {
-    chardev_unref(node->priv);
-}
-
-static const struct vfs_node_ops chardev_node_ops = {
-    .destroy = chardev_node_destroy,
-    .device = {
-        .open = chardev_node_open,
-    },
-};
-
 errno_t devtmpfs_add_chardev(const char* name, struct chardev* dev, mode_t mode) {
     struct vfs_mknod_target target = {
         .type = VNODE_CHARDEV,
-        .ops = &chardev_node_ops,
-        .priv = dev,
         .rdev = dev->dev,
     };
 
-    chardev_ref(dev);
     struct vfs_path root = devtmpfs_root();
     errno_t status = vfs_mknod(root, root, name, mode, &target, ident_kernel(), nullptr);
     vfs_path_drop(root);
-    if (status) {
-        chardev_unref(dev);
-        return status;
-    }
-    devctl_notify_create(name);
-    return 0;
+    return status;
 }
 
 errno_t devtmpfs_mkdir(const char* name, mode_t mode) {
@@ -78,15 +51,20 @@ errno_t devtmpfs_remove(const char* name) {
     struct vfs_path root = devtmpfs_root();
     errno_t status = vfs_unlink(root, root, name, ident_kernel());
     vfs_path_drop(root);
-    if (status)
-        return status;
-    devctl_notify_destroy(name);
-    return 0;
-}
-
-errno_t devtmpfs_symlink(const char* name, const char* target) {
-    struct vfs_path root = devtmpfs_root();
-    errno_t status = vfs_symlink(root, root, name, target, ident_kernel());
-    vfs_path_drop(root);
     return status;
 }
+
+static struct sys_node* misc_sys;
+
+errno_t chardev_register_misc(const char* name, struct chardev* dev, mode_t mode, struct sys_node** out) {
+    const struct sys_devfile file = {.type = VNODE_CHARDEV, .mode = mode, .chr = dev};
+    return sys_device_create(misc_sys, name, &file, nullptr, 0, dev, out);
+}
+
+static void misc_stage_init(struct boot_info* info) {
+    errno_t status = sys_subsystem_create("misc", &misc_sys);
+    assert(status == 0, "Unable to create /sys/misc (%i)", status);
+}
+
+INIT_TASK(misc_stage, "dev.char.misc", misc_stage_init);
+INIT_DEPENDS(misc_stage, sysfs_stage);

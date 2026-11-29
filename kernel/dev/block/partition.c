@@ -11,8 +11,6 @@ struct partition {
     uint64_t start;
 };
 
-static _Atomic(uint32_t) next_minor;
-
 static errno_t partition_submit(struct blockdev* blk, struct bio* bio) {
     struct partition* part = containerof(blk, struct partition, blk);
     struct blockdev* parent = part->parent;
@@ -61,14 +59,7 @@ errno_t partition_new(struct blockdev* parent, uint64_t start_lba, uint64_t lba_
     if (!part)
         return ENOMEM;
 
-    blockdev_init(
-        &part->blk,
-        &partition_ops,
-        259,
-        atomic_fetch_add(&next_minor, 1, ATOMIC_RELAXED),
-        parent->lba_size,
-        lba_count
-    );
+    blockdev_init(&part->blk, &partition_ops, parent->lba_size, lba_count);
     part->blk.limits = parent->limits;
     blockdev_ref(parent);
     part->parent = parent;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <dev/tty/tty.h>
+#include <fs/sysfs.h>
 #include <lib/assert.h>
 #include <lib/atomic.h>
 #include <lib/print.h>
@@ -10,7 +11,6 @@
 #include <zinnia/termios.h>
 
 constexpr size_t PTY_BUF_SIZE = 0x1000;
-constexpr uint32_t PTY_SLAVE_MAJOR = 136;
 constexpr size_t PTY_IO_CHUNK = 256;
 
 struct pty {
@@ -29,6 +29,7 @@ struct pty {
 
 static _Atomic(uint32_t) next_index;
 static struct chardev ptmx_dev;
+static struct sys_node* pty_sys;
 
 static struct pty* pty_of(struct tty* tty) {
     return containerof(tty, struct pty, tty);
@@ -265,6 +266,7 @@ static void master_release(struct vfs_file* file) {
     poll_event_notify(&pty->master_read_event);
     poll_event_notify(&pty->master_write_event);
     devtmpfs_remove(pty->tty.name);
+    tty_unregister(&pty->tty);
     tty_unref(&pty->tty);
 }
 
@@ -288,15 +290,22 @@ static errno_t ptmx_open(struct chardev* dev, struct vfs_file* file) {
 
     char name[TTY_NAME_MAX];
     ksnprintf(name, sizeof(name), "pts/%u", pty->index);
-    errno_t status = tty_init(&pty->tty, name, &pty_slave_ops, PTY_SLAVE_MAJOR, pty->index);
+    errno_t status = tty_init(&pty->tty, name, &pty_slave_ops);
     if (status) {
         mem_free(pty, sizeof(*pty));
         return status;
     }
 
+    char sys_name[16];
+    ksnprintf(sys_name, sizeof(sys_name), "%u", pty->index);
     status = ringbuf_init(&pty->master_buf, PTY_BUF_SIZE);
     if (!status)
-        status = tty_register(&pty->tty, 0666);
+        status = tty_register_in(&pty->tty, pty_sys, sys_name, 0666);
+    if (!status) {
+        status = devtmpfs_add_chardev(name, &pty->tty.dev, 0666);
+        if (status)
+            tty_unregister(&pty->tty);
+    }
     if (status) {
         tty_unref(&pty->tty);
         return status;
@@ -314,10 +323,17 @@ static void pty_stage_init(struct boot_info* info) {
     errno_t status = devtmpfs_mkdir("pts", 0755);
     assert(status == 0, "Unable to create /dev/pts (%i)", status);
 
-    chardev_init(&ptmx_dev, &ptmx_dev_ops, nullptr, 5, 2);
+    status = sys_subsystem_create("pty", &pty_sys);
+    assert(status == 0, "Unable to create /sys/pty (%i)", status);
+
+    const struct sys_devfile ptmx_file = {.type = VNODE_CHARDEV, .mode = 0666, .chr = &ptmx_dev};
+    chardev_init(&ptmx_dev, &ptmx_dev_ops, nullptr);
+    status = sys_device_create(pty_sys, "ptmx", &ptmx_file, nullptr, 0, nullptr, nullptr);
+    assert(status == 0, "Unable to create /sys/pty/ptmx (%i)", status);
+
     status = devtmpfs_add_chardev("ptmx", &ptmx_dev, 0666);
     assert(status == 0, "Unable to create /dev/ptmx (%i)", status);
 }
 
 INIT_TASK(pty_stage, "dev.tty.pty", pty_stage_init);
-INIT_DEPENDS(pty_stage, tty_stage);
+INIT_DEPENDS(pty_stage, tty_stage, devtmpfs_stage);

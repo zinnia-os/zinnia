@@ -84,19 +84,19 @@ static struct chardev full_dev;
 static struct chardev random_dev;
 static struct chardev urandom_dev;
 
-static void memfiles_add(const char* name, struct chardev* dev, const struct vfs_file_ops* ops, uint32_t minor) {
-    chardev_init(dev, nullptr, ops, 1, minor);
-    errno_t status = devtmpfs_add_chardev(name, dev, 0666);
-    assert(status == 0, "Unable to create /dev/%s (%i)", name, status);
+static void memfiles_add(const char* name, struct chardev* dev, const struct vfs_file_ops* ops) {
+    chardev_init(dev, nullptr, ops);
+    errno_t status = chardev_register_misc(name, dev, 0666, nullptr);
+    assert(status == 0, "Unable to create /sys/misc/%s (%i)", name, status);
 }
 
 static void memfiles_stage_init(struct boot_info* info) {
-    memfiles_add("null", &null_dev, &null_file_ops, 3);
-    memfiles_add("zero", &zero_dev, &zero_file_ops, 5);
-    memfiles_add("full", &full_dev, &full_file_ops, 7);
-    memfiles_add("random", &random_dev, &random_file_ops, 8);
-    memfiles_add("urandom", &urandom_dev, &random_file_ops, 9);
+    memfiles_add("null", &null_dev, &null_file_ops);
+    memfiles_add("zero", &zero_dev, &zero_file_ops);
+    memfiles_add("full", &full_dev, &full_file_ops);
+    memfiles_add("random", &random_dev, &random_file_ops);
+    memfiles_add("urandom", &urandom_dev, &random_file_ops);
 }
 
 INIT_TASK(memfiles_stage, "dev.char.memfiles", memfiles_stage_init);
-INIT_DEPENDS(memfiles_stage, devtmpfs_stage, random_stage);
+INIT_DEPENDS(memfiles_stage, misc_stage, random_stage);

@@ -26,8 +26,11 @@ struct tty_ops {
     void (*destroy)(struct tty* tty);
 };
 
+struct sys_node;
+
 struct tty {
     struct chardev dev;
+    struct sys_node* sys;
     char name[TTY_NAME_MAX];
     const struct tty_ops* ops;
 
@@ -45,10 +48,13 @@ struct tty {
     pid_t session;
 };
 
-errno_t tty_init(struct tty* tty, const char* name, const struct tty_ops* ops, uint32_t major, uint32_t minor);
+errno_t tty_init(struct tty* tty, const char* name, const struct tty_ops* ops);
 void tty_ref(struct tty* tty);
 void tty_unref(struct tty* tty);
 errno_t tty_register(struct tty* tty, mode_t mode);
+errno_t tty_register_chardev(const char* name, struct chardev* dev, mode_t mode);
+errno_t tty_register_in(struct tty* tty, struct sys_node* subsystem, const char* name, mode_t mode);
+void tty_unregister(struct tty* tty);
 
 void tty_input(struct tty* tty, const char* buf, size_t len);
 void tty_hangup(struct tty* tty);

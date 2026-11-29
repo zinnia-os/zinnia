@@ -35,21 +35,21 @@ struct chardev {
     dev_t dev;
 };
 
-void chardev_init(
-    struct chardev* dev,
-    const struct chardev_ops* ops,
-    const struct vfs_file_ops* file_ops,
-    uint32_t major,
-    uint32_t minor
-);
+void chardev_init(struct chardev* dev, const struct chardev_ops* ops, const struct vfs_file_ops* file_ops);
 void chardev_ref(struct chardev* dev);
 void chardev_unref(struct chardev* dev);
 errno_t chardev_open(struct chardev* dev, struct vfs_file* file);
+
+struct sys_node;
+
+// Exposes `dev` as `/sys/misc/<name>/dev`.
+errno_t chardev_register_misc(const char* name, struct chardev* dev, mode_t mode, struct sys_node** out);
+
+INIT_EXTERN(misc_stage);
 
 struct vfs_path devtmpfs_root();
 errno_t devtmpfs_add_chardev(const char* name, struct chardev* dev, mode_t mode);
 errno_t devtmpfs_mkdir(const char* name, mode_t mode);
 errno_t devtmpfs_remove(const char* name);
-errno_t devtmpfs_symlink(const char* name, const char* target);
 
 INIT_EXTERN(devtmpfs_stage);

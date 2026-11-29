@@ -449,9 +449,9 @@ errno_t process_spawn_init(const char* path, const char** argv, const char** env
     }
 
     struct vfs_file* console;
-    status = vfs_file_open(proc->root, proc->cwd, "/dev/console", O_RDWR, 0, ident_kernel(), &console);
+    status = vfs_file_open(proc->root, proc->cwd, "/sys/tty/console/dev", O_RDWR, 0, ident_kernel(), &console);
     if (status) {
-        log_warn("process: Unable to open /dev/console for init (%i)\n", status);
+        log_warn("process: Unable to open /sys/tty/console/dev for init (%i)\n", status);
     } else {
         for (int fd = 0; fd <= 2; fd++)
             process_fd_replace(proc, fd, console, false);

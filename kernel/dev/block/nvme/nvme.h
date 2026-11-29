@@ -15,7 +15,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-constexpr uint32_t NVME_MAJOR = 159;
 constexpr uint64_t NVME_COMPLETION_TIMEOUT_NS = 30'000'000'000;
 
 // An entry in the completion queue.

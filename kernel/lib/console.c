@@ -20,7 +20,6 @@ static struct console* registered = nullptr;
 static struct console* active = nullptr;
 static struct spinlock console_lock;
 static bool ttys_ready;
-static uint32_t next_minor;
 
 static const char* console_name;
 static void console_option(const char* value) {
@@ -116,7 +115,7 @@ static void attach_tty(struct console* con) {
 
     // TODO: Use generic names instead of the console name.
     //       This is potentially broken if the name comes from firmware and not our drivers.
-    errno_t status = tty_init(&ct->tty, con->name, &console_tty_ops, 4, 64 + next_minor++);
+    errno_t status = tty_init(&ct->tty, con->name, &console_tty_ops);
     if (status) {
         log_err("Unable to create a TTY for \"%s\" (%i)\n", con->name, status);
         mem_free(ct, sizeof(*ct));
@@ -128,7 +127,7 @@ static void attach_tty(struct console* con) {
 
     status = tty_register(&ct->tty, 0666);
     if (status)
-        log_err("Unable to create /dev/%s (%i)\n", con->name, status);
+        log_err("Unable to create /sys/tty/%s (%i)\n", con->name, status);
 
     set_tty(con, &ct->tty);
 }

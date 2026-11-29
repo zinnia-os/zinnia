@@ -101,6 +101,7 @@ struct pci_access* pci_access_find(const struct pci_address* addr);
 errno_t pci_ecam_register(phys_t base, uint16_t domain, uint8_t start_bus, uint8_t end_bus);
 
 struct pci_driver;
+struct sys_node;
 
 struct pci_device {
     struct pci_address address;
@@ -110,6 +111,8 @@ struct pci_device {
     uint8_t header_type;
     struct pci_driver* driver;
     struct dma_tag* dma_tag;
+    struct sys_node* sys;
+    uint64_t bar_sizes[PCI_NUM_BARS];
 };
 
 uint8_t pci_read8(struct pci_device* dev, uint16_t offset);
@@ -178,6 +181,8 @@ struct pci_driver {
     const size_t num_matches;
 
     errno_t (*probe)(struct pci_device* dev, const struct pci_match* match);
+
+    struct sys_node* sys;
 };
 
 errno_t pci_driver_register(struct pci_driver* driver);

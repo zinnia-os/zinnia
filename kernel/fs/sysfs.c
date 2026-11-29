@@ -2,6 +2,7 @@
 
 #include <dev/block/blockdev.h>
 #include <dev/char/chardev.h>
+#include <dev/char/devctl.h>
 #include <fs/ident.h>
 #include <fs/private.h>
 #include <fs/sysfs.h>
@@ -27,6 +28,7 @@ struct sys_node {
     struct refcount rc;
     enum sys_kind kind;
     _Atomic(bool) dead;
+    bool notify;
     struct vfs_entry* entry;
     struct sys_node* parent;
     void* priv;
@@ -673,6 +675,9 @@ static void node_detach(struct sys_node* node) {
         sys_idalloc_put(&node->devfile.subsystem->dir.minors, node->devfile.minor);
     }
 
+    if (node->notify)
+        devctl_notify_destroy(node->parent->entry->name, node->entry->name);
+
     vfs_entry_set_negative(node->entry);
     vfs_entry_detach_child(node->parent->entry, node->entry);
     tailq_remove(&node->parent->children, node, sibling);
@@ -906,8 +911,13 @@ errno_t sys_device_create(
     for (size_t i = 0; i < count && !status; i++)
         status = attr_create_locked(node, &attrs[i], priv, nullptr);
 
-    if (status)
+    // Tell userspace about the device only once it's complete.
+    if (status) {
         node_detach(node);
+    } else {
+        node->notify = true;
+        devctl_notify_create(subsystem->entry->name, name);
+    }
 
     mutex_unlock(&sys_lock);
 

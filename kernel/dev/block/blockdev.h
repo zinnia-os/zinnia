@@ -25,6 +25,7 @@ struct bio_seg {
 };
 
 struct blockdev;
+struct sys_node;
 
 // A block IO operation.
 struct bio {
@@ -68,6 +69,7 @@ struct blockdev {
     uint64_t lba_count;
     struct blockdev_limits limits;
     _Atomic(bool) claimed;
+    struct sys_node* sys;
 };
 
 struct bio* bio_alloc(enum bio_op op, size_t num_segs);
@@ -81,14 +83,7 @@ void bio_complete(struct bio* bio, errno_t status, size_t done_lbas);
 
 errno_t bio_wait(struct bio* bio, size_t* out_lbas);
 
-void blockdev_init(
-    struct blockdev* dev,
-    const struct blockdev_ops* ops,
-    uint32_t major,
-    uint32_t minor,
-    size_t lba_size,
-    uint64_t lba_count
-);
+void blockdev_init(struct blockdev* dev, const struct blockdev_ops* ops, size_t lba_size, uint64_t lba_count);
 void blockdev_ref(struct blockdev* dev);
 void blockdev_unref(struct blockdev* dev);
 
@@ -122,8 +117,8 @@ errno_t blockdev_claim(struct blockdev* dev);
 void blockdev_release(struct blockdev* dev);
 
 // Adds a new block device to the list of known devices.
-// Will also add a node in `/dev/block`.
-errno_t blockdev_register(const char* name, struct blockdev* dev);
+// Will also add a node in `/sys/block`, linked to `owner` if it's not `nullptr`.
+errno_t blockdev_register(const char* name, struct blockdev* dev, struct sys_node* owner);
 
 // Rescans `dev` for partitions or file systems.
 errno_t blockdev_rescan(struct blockdev* dev);
@@ -131,7 +126,6 @@ errno_t blockdev_rescan(struct blockdev* dev);
 // Syncs all outstanding requests blockdevs
 errno_t blockdev_sync_all();
 
-errno_t devtmpfs_add_blockdev(const char* name, struct blockdev* dev, mode_t mode);
 errno_t blockdev_open(struct blockdev* dev, struct vfs_file* file);
 
 errno_t partition_new(struct blockdev* parent, uint64_t start_lba, uint64_t lba_count, struct blockdev** out);

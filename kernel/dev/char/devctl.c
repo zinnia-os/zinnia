@@ -6,6 +6,7 @@
 #include <lib/assert.h>
 #include <lib/atomic.h>
 #include <lib/mutex.h>
+#include <lib/print.h>
 #include <lib/tailq.h>
 #include <mem/alloc.h>
 #include <string.h>
@@ -77,34 +78,15 @@ static struct devctl_line* line_new(const char* data, size_t len) {
     return line;
 }
 
-static void devctl_notify(const char* type, const char* name) {
+static void devctl_notify(const char* type, const char* subsystem, const char* name) {
     if (!atomic_load(&devctl_ready, ATOMIC_ACQUIRE))
         return;
 
-    while (*name == '/')
-        name++;
-
-    const char prefix[] = "!system=DEVFS subsystem=CDEV type=";
-    const char middle[] = " cdev=";
-    const size_t prefix_len = sizeof(prefix) - 1;
-    const size_t type_len = strlen(type);
-    const size_t middle_len = sizeof(middle) - 1;
-    const size_t name_len = strlen(name);
-    const size_t len = prefix_len + type_len + middle_len + name_len + 1;
-
-    char* buf = mem_alloc(len, 0);
+    const size_t len = ksnprintf(nullptr, 0, "!system=SYS subsystem=%s type=%s node=%s\n", subsystem, type, name);
+    char* buf = mem_alloc(len + 1, 0);
     if (!buf)
         return;
-    char* pos = buf;
-    memcpy(pos, prefix, prefix_len);
-    pos += prefix_len;
-    memcpy(pos, type, type_len);
-    pos += type_len;
-    memcpy(pos, middle, middle_len);
-    pos += middle_len;
-    memcpy(pos, name, name_len);
-    pos += name_len;
-    *pos = '\n';
+    ksnprintf(buf, len + 1, "!system=SYS subsystem=%s type=%s node=%s\n", subsystem, type, name);
 
     mutex_lock(&devctl_lock);
     if (tailq_empty(&devctl_readers)) {
@@ -121,17 +103,17 @@ static void devctl_notify(const char* type, const char* name) {
         }
     }
     mutex_unlock(&devctl_lock);
-    mem_free(buf, len);
+    mem_free(buf, len + 1);
 
     poll_event_notify(&devctl_event);
 }
 
-void devctl_notify_create(const char* name) {
-    devctl_notify("CREATE", name);
+void devctl_notify_create(const char* subsystem, const char* name) {
+    devctl_notify("CREATE", subsystem, name);
 }
 
-void devctl_notify_destroy(const char* name) {
-    devctl_notify("DESTROY", name);
+void devctl_notify_destroy(const char* subsystem, const char* name) {
+    devctl_notify("DESTROY", subsystem, name);
 }
 
 static errno_t drain_lines(struct devctl_queue* queue, iovec_iter_t* buffer, size_t* out_total) {
@@ -253,10 +235,10 @@ static void devctl_stage_init(struct boot_info* info) {
     poll_event_init(&devctl_event);
     atomic_store(&devctl_ready, true, ATOMIC_RELEASE);
 
-    chardev_init(&devctl_dev, &devctl_dev_ops, &devctl_file_ops, 5, 3);
-    errno_t status = devtmpfs_add_chardev("devctl", &devctl_dev, 0600);
-    assert(status == 0, "Unable to create /dev/devctl (%i)", status);
+    chardev_init(&devctl_dev, &devctl_dev_ops, &devctl_file_ops);
+    errno_t status = chardev_register_misc("devctl", &devctl_dev, 0600, nullptr);
+    assert(status == 0, "Unable to create /sys/misc/devctl (%i)", status);
 }
 
 INIT_TASK(devctl_stage, "dev.char.devctl", devctl_stage_init);
-INIT_DEPENDS(devctl_stage, devtmpfs_stage);
+INIT_DEPENDS(devctl_stage, misc_stage);

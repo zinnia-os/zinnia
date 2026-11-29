@@ -101,7 +101,7 @@ errno_t nvme_ns_new(
     if (!ns)
         return ENOMEM;
 
-    blockdev_init(&ns->blk, &nvme_ns_ops, NVME_MAJOR, nsid, (size_t)1 << lba_shift, lba_count);
+    blockdev_init(&ns->blk, &nvme_ns_ops, (size_t)1 << lba_shift, lba_count);
     ns->blk.limits = (struct blockdev_limits){
         .max_lbas = MAX(max_transfer_bytes >> lba_shift, 1),
         .max_segs = 512,

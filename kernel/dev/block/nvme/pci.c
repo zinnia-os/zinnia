@@ -130,7 +130,7 @@ static errno_t nvme_pci_probe(struct pci_device* dev, const struct pci_match* ma
         struct nvme_ns* ns = vec_elem_get(&namespaces, i);
         char path[32];
         ksnprintf(path, sizeof(path), "nvme%zun%u", nvme_id, ns->nsid);
-        status = blockdev_register(path, &ns->blk);
+        status = blockdev_register(path, &ns->blk, dev->sys);
         if (status)
             break;
     }

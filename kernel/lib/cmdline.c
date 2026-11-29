@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <fs/sysfs.h>
 #include <lib/cmdline.h>
 #include <lib/init.h>
 #include <lib/print.h>
@@ -129,3 +130,16 @@ void cmdline_parse(const char* cmdline) {
     memcpy(cmdline_raw, cmdline, len);
     cmdline_parse_buf(cmdline_buf, len, __ld_cmdline_start, __ld_cmdline_end);
 }
+
+static const struct sys_attr cmdline_attr =
+    SYS_ATTR_VAR("cmdline", SYS_STRING, 0444, sizeof(cmdline_raw), cmdline_raw, nullptr);
+
+[[__init]]
+static void cmdline_sysfs_init(struct boot_info* info) {
+    errno_t status = sys_attr_create(sys_kernel_node(), &cmdline_attr, nullptr, nullptr);
+    if (status)
+        log_warn("cmdline: Unable to create /sys/kernel/cmdline (%i)\n", status);
+}
+
+INIT_TASK(cmdline_sysfs_stage, "lib.cmdline.sysfs", cmdline_sysfs_init);
+INIT_DEPENDS(cmdline_sysfs_stage, sysfs_stage);

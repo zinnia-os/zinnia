@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <dev/tty/tty.h>
+#include <fs/sysfs.h>
 #include <lib/assert.h>
 #include <lib/atomic.h>
 #include <lib/clock.h>
@@ -28,6 +29,7 @@ static const struct vfs_file_ops tty_file_ops;
 
 static struct chardev ctty_dev;
 static struct chardev console_dev;
+static struct sys_node* tty_sys;
 
 static struct process* current_process() {
     return percpu_get()->sched.current->process;
@@ -603,12 +605,13 @@ static const struct chardev_ops tty_dev_ops = {
     .destroy = tty_dev_destroy,
 };
 
-errno_t tty_init(struct tty* tty, const char* name, const struct tty_ops* ops, uint32_t major, uint32_t minor) {
+errno_t tty_init(struct tty* tty, const char* name, const struct tty_ops* ops) {
     errno_t status = ringbuf_init(&tty->read_buf, TTY_BUF_SIZE);
     if (status)
         return status;
 
-    chardev_init(&tty->dev, &tty_dev_ops, &tty_file_ops, major, minor);
+    chardev_init(&tty->dev, &tty_dev_ops, &tty_file_ops);
+    tty->sys = nullptr;
     strncpy(tty->name, name, sizeof(tty->name) - 1);
     tty->ops = ops;
     mutex_init(&tty->lock);
@@ -652,8 +655,24 @@ void tty_unref(struct tty* tty) {
     chardev_unref(&tty->dev);
 }
 
+errno_t tty_register_in(struct tty* tty, struct sys_node* subsystem, const char* name, mode_t mode) {
+    const struct sys_devfile file = {.type = VNODE_CHARDEV, .mode = mode, .chr = &tty->dev};
+    return sys_device_create(subsystem, name, &file, nullptr, 0, tty, &tty->sys);
+}
+
+errno_t tty_register_chardev(const char* name, struct chardev* dev, mode_t mode) {
+    const struct sys_devfile file = {.type = VNODE_CHARDEV, .mode = mode, .chr = dev};
+    return sys_device_create(tty_sys, name, &file, nullptr, 0, dev, nullptr);
+}
+
 errno_t tty_register(struct tty* tty, mode_t mode) {
-    return devtmpfs_add_chardev(tty->name, &tty->dev, mode);
+    return tty_register_in(tty, tty_sys, tty->name, mode);
+}
+
+void tty_unregister(struct tty* tty) {
+    if (tty->sys)
+        sys_node_remove(tty->sys);
+    tty->sys = nullptr;
 }
 
 static errno_t attach_borrowed(struct tty* tty, struct vfs_file* file) {
@@ -684,14 +703,17 @@ static const struct chardev_ops ctty_dev_ops = {.open = ctty_open};
 static const struct chardev_ops console_dev_ops = {.open = console_open};
 
 static void tty_stage_init(struct boot_info* info) {
-    chardev_init(&ctty_dev, &ctty_dev_ops, nullptr, 5, 0);
-    errno_t status = devtmpfs_add_chardev("tty", &ctty_dev, 0666);
-    assert(status == 0, "Unable to create /dev/tty (%i)", status);
+    errno_t status = sys_subsystem_create("tty", &tty_sys);
+    assert(status == 0, "Unable to create /sys/tty (%i)", status);
 
-    chardev_init(&console_dev, &console_dev_ops, nullptr, 5, 1);
-    status = devtmpfs_add_chardev("console", &console_dev, 0600);
-    assert(status == 0, "Unable to create /dev/console (%i)", status);
+    chardev_init(&ctty_dev, &ctty_dev_ops, nullptr);
+    status = tty_register_chardev("tty", &ctty_dev, 0666);
+    assert(status == 0, "Unable to create /sys/tty/tty (%i)", status);
+
+    chardev_init(&console_dev, &console_dev_ops, nullptr);
+    status = tty_register_chardev("console", &console_dev, 0600);
+    assert(status == 0, "Unable to create /sys/tty/console (%i)", status);
 }
 
 INIT_TASK(tty_stage, "dev.tty", tty_stage_init);
-INIT_DEPENDS(tty_stage, devtmpfs_stage);
+INIT_DEPENDS(tty_stage, sysfs_stage);

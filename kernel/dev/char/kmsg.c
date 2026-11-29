@@ -148,10 +148,10 @@ static const struct chardev_ops kmsg_dev_ops = {
 static struct chardev kmsg_dev;
 
 static void kmsg_stage_init(struct boot_info* info) {
-    chardev_init(&kmsg_dev, &kmsg_dev_ops, &kmsg_file_ops, 1, 11);
-    errno_t status = devtmpfs_add_chardev("kmsg", &kmsg_dev, 0666);
-    assert(status == 0, "Unable to create /dev/kmsg (%i)", status);
+    chardev_init(&kmsg_dev, &kmsg_dev_ops, &kmsg_file_ops);
+    errno_t status = chardev_register_misc("kmsg", &kmsg_dev, 0666, nullptr);
+    assert(status == 0, "Unable to create /sys/misc/kmsg (%i)", status);
 }
 
 INIT_TASK(kmsg_stage, "dev.char.kmsg", kmsg_stage_init);
-INIT_DEPENDS(kmsg_stage, devtmpfs_stage);
+INIT_DEPENDS(kmsg_stage, misc_stage);

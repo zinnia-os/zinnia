@@ -3,6 +3,7 @@
 #define LOG_FMT(fmt) "pci: " fmt
 
 #include <dev/pci/pci.h>
+#include <fs/sysfs.h>
 #include <lib/init.h>
 #include <lib/irq.h>
 #include <lib/module.h>
@@ -300,6 +301,121 @@ static void pci_device_name(const struct pci_device* dev, char buf[static 18]) {
     ksnprintf(buf, 18, "pci-" PCI_ADDR_FMT, PCI_ADDR_ARGS(&dev->address));
 }
 
+static struct sys_node* pci_sys;
+static struct sys_node* pci_driver_sys;
+
+static errno_t config_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    struct pci_device* dev = sys_node_priv(attr);
+    for (size_t i = 0; i < count; i++)
+        ((uint8_t*)buf)[i] = pci_read8(dev, index + i);
+    return 0;
+}
+
+static errno_t config_set(struct sys_node* attr, uint64_t index, size_t count, const void* buf, size_t len) {
+    struct pci_device* dev = sys_node_priv(attr);
+    for (size_t i = 0; i < count; i++)
+        pci_write8(dev, index + i, ((const uint8_t*)buf)[i]);
+    return 0;
+}
+
+static errno_t bar_size_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct pci_device* dev = sys_node_priv(attr);
+    memcpy(buf, &dev->bar_sizes[index], count * sizeof(uint64_t));
+    return 0;
+}
+
+static errno_t vendor_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct pci_device* dev = sys_node_priv(attr);
+    memcpy(buf, &dev->id.vendor_id, sizeof(uint16_t));
+    return 0;
+}
+
+static errno_t device_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct pci_device* dev = sys_node_priv(attr);
+    memcpy(buf, &dev->id.device_id, sizeof(uint16_t));
+    return 0;
+}
+
+static errno_t class_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct pci_device* dev = sys_node_priv(attr);
+    const uint32_t value = (uint32_t)dev->class.class << 16 | (uint32_t)dev->class.subclass << 8 | dev->class.prog_if;
+    memcpy(buf, &value, sizeof(value));
+    return 0;
+}
+
+static const struct sys_attr_ops config_ops = {.get = config_get, .set = config_set};
+static const struct sys_attr_ops config_header_ops = {.get = config_get};
+static const struct sys_attr_ops bar_size_ops = {.get = bar_size_get};
+static const struct sys_attr_ops vendor_ops = {.get = vendor_get};
+static const struct sys_attr_ops device_ops = {.get = device_get};
+static const struct sys_attr_ops class_ops = {.get = class_get};
+
+static const struct sys_attr pci_attrs[] = {
+    {.name = "vendor", .type = SYS_U16, .mode = 0444, .size = sizeof(uint16_t), .ops = &vendor_ops},
+    {.name = "device", .type = SYS_U16, .mode = 0444, .size = sizeof(uint16_t), .ops = &device_ops},
+    {.name = "class", .type = SYS_U32, .mode = 0444, .size = sizeof(uint32_t), .ops = &class_ops},
+    {.name = "config_header", .type = SYS_U8, .mode = 0444, .size = 64, .ops = &config_header_ops},
+    {.name = "bar_size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t) * PCI_NUM_BARS, .ops = &bar_size_ops},
+};
+
+static const struct sys_attr pci_config_attr = {
+    .name = "config",
+    .type = SYS_U8,
+    .mode = 0600,
+    .size = 256,
+    .ops = &config_ops,
+};
+
+static const struct sys_attr pci_config_ext_attr = {
+    .name = "config",
+    .type = SYS_U8,
+    .mode = 0600,
+    .size = 4096,
+    .ops = &config_ops,
+};
+
+static void pci_size_bars(struct pci_device* dev) {
+    const uint8_t layout = dev->header_type & PCI_HEADER_TYPE_MASK;
+    const size_t count = layout == 0 ? PCI_NUM_BARS : layout == PCI_HEADER_TYPE_BRIDGE ? 2 : 0;
+    for (size_t i = 0; i < count; i++) {
+        const bool mmio64 = (pci_read32(dev, PCI_BAR0 + i * sizeof(uint32_t)) & 0x7) == 0x4;
+        struct pci_bar bar;
+        if (!pci_bar_get(dev, i, &bar))
+            dev->bar_sizes[i] = bar.size;
+        if (mmio64)
+            i++;
+    }
+}
+
+static void pci_sys_add(struct pci_device* dev) {
+    pci_size_bars(dev);
+    if (!pci_sys)
+        return;
+
+    char name[16];
+    ksnprintf(name, sizeof(name), PCI_ADDR_FMT, PCI_ADDR_ARGS(&dev->address));
+    errno_t status = sys_device_create(pci_sys, name, nullptr, pci_attrs, countof(pci_attrs), dev, &dev->sys);
+    if (!status) {
+        const bool ext = dev->access->priority >= PCI_ACCESS_PRIO_ECAM;
+        status = sys_attr_create(dev->sys, ext ? &pci_config_ext_attr : &pci_config_attr, dev, nullptr);
+    }
+    if (status)
+        pci_log_warn(dev, "Unable to create sysfs node (%i)\n", status);
+}
+
+static void pci_sys_bind(struct pci_device* dev, struct pci_driver* driver) {
+    if (!dev->sys || !driver->sys)
+        return;
+
+    char name[16];
+    ksnprintf(name, sizeof(name), PCI_ADDR_FMT, PCI_ADDR_ARGS(&dev->address));
+    errno_t status = sys_link_create(dev->sys, "driver", driver->sys, nullptr);
+    if (!status)
+        status = sys_link_create(driver->sys, name, dev->sys, nullptr);
+    if (status)
+        pci_log_warn(dev, "Unable to link driver \"%s\" in sysfs (%i)\n", driver->name, status);
+}
+
 static bool scan_function(struct pci_access* access, struct pci_address addr) {
     uint32_t reg0 = cfg_read32(access, &addr, PCI_VENDOR_ID);
     uint16_t vendor_id = reg0;
@@ -346,6 +462,7 @@ static bool scan_function(struct pci_access* access, struct pci_address addr) {
         return false;
     }
 
+    pci_sys_add(dev);
     return true;
 }
 
@@ -426,6 +543,12 @@ errno_t pci_driver_register(struct pci_driver* driver) {
     if (status != 0)
         return status;
 
+    if (pci_driver_sys) {
+        status = sys_dir_create(pci_driver_sys, driver->name, 0755, driver, &driver->sys);
+        if (status)
+            log_warn("Unable to create sysfs node for driver \"%s\" (%i)\n", driver->name, status);
+    }
+
     log("Registered PCI driver \"%s\" with %zu match%s\n",
         driver->name,
         driver->num_matches,
@@ -463,6 +586,8 @@ errno_t pci_driver_register(struct pci_driver* driver) {
             mutex_lock(&device_lock);
             dev->driver = nullptr;
             mutex_unlock(&device_lock);
+        } else {
+            pci_sys_bind(dev, driver);
         }
     }
 
@@ -477,6 +602,19 @@ static void pci_stage_init(struct boot_info*) {
     }
 
     log("Scanning PCI devices\n");
+
+    errno_t status = sys_subsystem_create("pci", &pci_sys);
+    if (status)
+        log_warn("Unable to create /sys/pci (%i)\n", status);
+
+    struct sys_node* driver_sys;
+    status = sys_subsystem_create("driver", &driver_sys);
+    if (!status) {
+        status = sys_dir_create(driver_sys, "pci", 0755, nullptr, &pci_driver_sys);
+        sys_node_unref(driver_sys);
+    }
+    if (status)
+        log_warn("Unable to create /sys/driver/pci (%i)\n", status);
 
     mutex_lock(&device_lock);
     struct pci_access* access;
@@ -501,4 +639,4 @@ static void pci_stage_init(struct boot_info*) {
     log("Found %zu device(s)\n", vec_length(&devices));
 }
 INIT_TASK(pci_stage, "dev.pci", pci_stage_init);
-INIT_DEPENDS(pci_stage, mem_stage);
+INIT_DEPENDS(pci_stage, mem_stage, sysfs_stage);

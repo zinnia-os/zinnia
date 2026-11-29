@@ -4,7 +4,7 @@
 
 #include <dev/block/blockdev.h>
 #include <dev/char/chardev.h>
-#include <dev/char/devctl.h>
+#include <fs/sysfs.h>
 #include <lib/initgraph.h>
 #include <lib/print.h>
 #include <lib/tailq.h>
@@ -75,17 +75,10 @@ static const struct vmo_pager_ops cache_pager = {
     .destroy = cache_destroy,
 };
 
-void blockdev_init(
-    struct blockdev* dev,
-    const struct blockdev_ops* ops,
-    uint32_t major,
-    uint32_t minor,
-    size_t lba_size,
-    uint64_t lba_count
-) {
+void blockdev_init(struct blockdev* dev, const struct blockdev_ops* ops, size_t lba_size, uint64_t lba_count) {
     vmo_init(&dev->cache, &cache_pager);
     dev->ops = ops;
-    dev->dev = dev_make(major, minor);
+    dev->dev = 0;
     dev->lba_size = lba_size;
     dev->lba_count = lba_count;
     atomic_init(&dev->claimed, false);
@@ -275,49 +268,10 @@ errno_t blockdev_open(struct blockdev* dev, struct vfs_file* file) {
     return 0;
 }
 
-static errno_t blockdev_node_open(struct vfs_node* node, struct vfs_file* file) {
-    return blockdev_open(node->priv, file);
-}
-
-static void blockdev_node_destroy(struct vfs_node* node) {
-    blockdev_unref(node->priv);
-}
-
-static const struct vfs_node_ops blockdev_node_ops = {
-    .destroy = blockdev_node_destroy,
-    .device = {
-        .open = blockdev_node_open,
-    },
-};
-
-errno_t devtmpfs_add_blockdev(const char* name, struct blockdev* dev, mode_t mode) {
-    struct vfs_mknod_target target = {
-        .type = VNODE_BLOCKDEV,
-        .ops = &blockdev_node_ops,
-        .priv = dev,
-        .rdev = dev->dev,
-    };
-
-    blockdev_ref(dev);
-    struct vfs_path root = devtmpfs_root();
-    errno_t status = vfs_mknod(root, root, name, mode, &target, ident_kernel(), nullptr);
-    vfs_path_drop(root);
-    if (status) {
-        blockdev_unref(dev);
-        return status;
-    }
-    devctl_notify_create(name);
-    return 0;
-}
-
 errno_t blockdev_from_node(struct vfs_node* node, struct blockdev** out) {
-    if (node->type != VNODE_BLOCKDEV || node->ops != &blockdev_node_ops)
+    if (node->type != VNODE_BLOCKDEV)
         return ENOTBLK;
-
-    struct blockdev* dev = node->priv;
-    blockdev_ref(dev);
-    *out = dev;
-    return 0;
+    return sys_blockdev_lookup(node->rdev, out);
 }
 
 errno_t blockdev_claim(struct blockdev* dev) {
@@ -331,102 +285,160 @@ void blockdev_release(struct blockdev* dev) {
     atomic_store(&dev->claimed, false, ATOMIC_RELEASE);
 }
 
-struct disk_node {
-    char name[64];
+struct block_entry {
     struct blockdev* dev;
+    struct sys_node* node;
+    struct guid type_guid;
+    struct guid unique_guid;
 };
 
 struct disk {
     char name[32];
-    struct blockdev* dev;
-    vec(struct disk_node) nodes;
+    struct block_entry self;
+    vec(struct block_entry*) parts;
     tailq_link(struct disk) link;
 };
 
 static tailq_head(struct disk) disks;
 static mutex_t disks_lock;
+static struct sys_node* block_sys;
 
-static void add_node(struct disk* disk, const char* name, struct blockdev* dev) {
-    struct disk_node node = {.dev = dev};
-    ksnprintf(node.name, sizeof(node.name), "%s", name);
-    if (vec_push(&disk->nodes, node) && dev)
-        blockdev_unref(dev);
+static errno_t entry_get_size(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct block_entry* entry = sys_node_priv(attr);
+    const uint64_t size = entry->dev->lba_count * entry->dev->lba_size;
+    memcpy(buf, &size, sizeof(size));
+    return 0;
+}
+
+static errno_t entry_get_lba_size(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct block_entry* entry = sys_node_priv(attr);
+    const uint64_t size = entry->dev->lba_size;
+    memcpy(buf, &size, sizeof(size));
+    return 0;
+}
+
+static errno_t entry_get_type_guid(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct block_entry* entry = sys_node_priv(attr);
+    memcpy(buf, (const uint8_t*)&entry->type_guid + index, count);
+    return 0;
+}
+
+static errno_t entry_get_unique_guid(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct block_entry* entry = sys_node_priv(attr);
+    memcpy(buf, (const uint8_t*)&entry->unique_guid + index, count);
+    return 0;
+}
+
+static const struct sys_attr_ops size_ops = {.get = entry_get_size};
+static const struct sys_attr_ops lba_size_ops = {.get = entry_get_lba_size};
+static const struct sys_attr_ops type_guid_ops = {.get = entry_get_type_guid};
+static const struct sys_attr_ops unique_guid_ops = {.get = entry_get_unique_guid};
+
+static const struct sys_attr disk_attrs[] = {
+    {.name = "size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &size_ops},
+    {.name = "lba_size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &lba_size_ops},
+};
+
+static const struct sys_attr part_attrs[] = {
+    {.name = "size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &size_ops},
+    {.name = "lba_size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &lba_size_ops},
+    {.name = "parttype", .type = SYS_U8, .mode = 0444, .size = sizeof(struct guid), .ops = &type_guid_ops},
+    {.name = "partuuid", .type = SYS_U8, .mode = 0444, .size = sizeof(struct guid), .ops = &unique_guid_ops},
+};
+
+static errno_t entry_register(struct block_entry* entry, const char* name, const struct sys_attr* attrs, size_t count) {
+    const struct sys_devfile file = {.type = VNODE_BLOCKDEV, .mode = 0660, .blk = entry->dev};
+    errno_t status = sys_device_create(block_sys, name, &file, attrs, count, entry, &entry->node);
+    if (!status)
+        entry->dev->sys = entry->node;
+    return status;
+}
+
+static void remove_parts(struct disk* disk) {
+    vec_foreach(&disk->parts, i) {
+        struct block_entry* part = vec_elem_get(&disk->parts, i);
+        part->dev->sys = nullptr;
+        sys_node_remove(part->node);
+        blockdev_unref(part->dev);
+        mem_free(part, sizeof(*part));
+    }
+    vec_clear(&disk->parts);
 }
 
 static void scan_partitions(struct disk* disk) {
     struct gpt_partition* parts;
     size_t count;
     size_t capacity;
-    if (gpt_scan(disk->dev, &parts, &count, &capacity))
+    if (gpt_scan(disk->self.dev, &parts, &count, &capacity))
         return;
 
     for (size_t i = 0; i < count; i++) {
-        const struct gpt_partition* part = &parts[i];
-        if (part->end_lba < part->start_lba || part->end_lba >= disk->dev->lba_count) {
+        const struct gpt_partition* gpt = &parts[i];
+        if (gpt->end_lba < gpt->start_lba || gpt->end_lba >= disk->self.dev->lba_count) {
             log_warn("Ignoring partition %zu of \"%s\" with invalid range\n", i + 1, disk->name);
+            continue;
+        }
+
+        struct block_entry* part = mem_alloc(sizeof(*part), 0);
+        if (!part)
+            break;
+        part->type_guid = gpt->type_guid;
+        part->unique_guid = gpt->unique_guid;
+
+        errno_t status = partition_new(disk->self.dev, gpt->start_lba, gpt->end_lba - gpt->start_lba + 1, &part->dev);
+        if (status) {
+            mem_free(part, sizeof(*part));
+            log_warn("Unable to create partition \"%sp%zu\" (%i)\n", disk->name, i + 1, status);
             continue;
         }
 
         char part_name[48];
         ksnprintf(part_name, sizeof(part_name), "%sp%zu", disk->name, i + 1);
-
-        struct blockdev* dev;
-        errno_t status = partition_new(disk->dev, part->start_lba, part->end_lba - part->start_lba + 1, &dev);
+        status = entry_register(part, part_name, part_attrs, countof(part_attrs));
+        if (!status)
+            status = sys_link_create(part->node, "disk", disk->self.node, nullptr);
+        if (!status)
+            status = vec_push(&disk->parts, part);
         if (status) {
-            log_warn("Unable to create partition \"%s\" (%i)\n", part_name, status);
+            part->dev->sys = nullptr;
+            if (part->node)
+                sys_node_remove(part->node);
+            blockdev_unref(part->dev);
+            mem_free(part, sizeof(*part));
+            log_warn("Unable to register \"%s\" (%i)\n", part_name, status);
             continue;
         }
-
-        char path[64];
-        ksnprintf(path, sizeof(path), "block/%s", part_name);
-        status = devtmpfs_add_blockdev(path, dev, 0660);
-        if (status) {
-            blockdev_unref(dev);
-            log_warn("Unable to register \"%s\" (%i)\n", path, status);
-            continue;
-        }
-        add_node(disk, path, dev);
 
         char type_str[GUID_STR_LEN];
         char uuid_str[GUID_STR_LEN];
         guid_format(&part->type_guid, type_str);
         guid_format(&part->unique_guid, uuid_str);
-
-        ksnprintf(path, sizeof(path), "block/parttype-%s", type_str);
-        status = devtmpfs_symlink(path, part_name);
-        if (!status)
-            add_node(disk, path, nullptr);
-        else if (status == EEXIST)
-            log("Partition type %s already claimed, no \"%s\" link for \"%s\"\n", type_str, path, part_name);
-
-        ksnprintf(path, sizeof(path), "block/partuuid-%s", uuid_str);
-        status = devtmpfs_symlink(path, part_name);
-        if (!status)
-            add_node(disk, path, nullptr);
-
         log("Partition %zu: \"%s\" Type: %s UUID: %s\n", i + 1, part_name, type_str, uuid_str);
     }
 
     mem_free(parts, capacity * sizeof(*parts));
 }
 
-errno_t blockdev_register(const char* name, struct blockdev* dev) {
+errno_t blockdev_register(const char* name, struct blockdev* dev, struct sys_node* owner) {
     struct disk* disk = mem_alloc(sizeof(struct disk), 0);
     if (!disk)
         return ENOMEM;
     ksnprintf(disk->name, sizeof(disk->name), "%s", name);
-    vec_init(&disk->nodes);
+    vec_init(&disk->parts);
+    disk->self.dev = dev;
 
-    char path[64];
-    ksnprintf(path, sizeof(path), "block/%s", name);
-    errno_t status = devtmpfs_add_blockdev(path, dev, 0660);
+    errno_t status = entry_register(&disk->self, name, disk_attrs, countof(disk_attrs));
+    if (!status && owner)
+        status = sys_link_create(disk->self.node, "device", owner, nullptr);
     if (status) {
+        dev->sys = nullptr;
+        if (disk->self.node)
+            sys_node_remove(disk->self.node);
         mem_free(disk, sizeof(*disk));
         return status;
     }
 
     blockdev_ref(dev);
-    disk->dev = dev;
     log("Registered block device \"%s\"\n", name);
 
     mutex_lock(&disks_lock);
@@ -440,7 +452,7 @@ errno_t blockdev_rescan(struct blockdev* dev) {
     mutex_lock(&disks_lock);
     struct disk* disk;
     for (disk = tailq_first(&disks); disk; disk = tailq_next(disk, link)) {
-        if (disk->dev == dev)
+        if (disk->self.dev == dev)
             break;
     }
     if (!disk) {
@@ -448,16 +460,7 @@ errno_t blockdev_rescan(struct blockdev* dev) {
         return ENOTTY;
     }
 
-    for (size_t i = 0; i < vec_length(&disk->nodes); i++) {
-        struct disk_node* node = &vec_elem_get(&disk->nodes, i);
-        errno_t status = devtmpfs_remove(node->name);
-        if (status)
-            log_warn("Unable to remove stale node \"%s\" (%i)\n", node->name, status);
-        if (node->dev)
-            blockdev_unref(node->dev);
-    }
-    disk->nodes.length = 0;
-
+    remove_parts(disk);
     scan_partitions(disk);
     mutex_unlock(&disks_lock);
     return 0;
@@ -467,15 +470,15 @@ errno_t blockdev_sync_all() {
     errno_t result = 0;
     mutex_lock(&disks_lock);
     for (struct disk* disk = tailq_first(&disks); disk; disk = tailq_next(disk, link)) {
-        for (size_t i = 0; i < vec_length(&disk->nodes); i++) {
-            struct blockdev* part = vec_elem_get(&disk->nodes, i).dev;
-            errno_t status = part ? vmo_sync(&part->cache, 0, UINT64_MAX) : 0;
+        vec_foreach(&disk->parts, i) {
+            struct blockdev* part = vec_elem_get(&disk->parts, i)->dev;
+            errno_t status = vmo_sync(&part->cache, 0, UINT64_MAX);
             if (status && !result)
                 result = status;
         }
-        errno_t status = vmo_sync(&disk->dev->cache, 0, UINT64_MAX);
+        errno_t status = vmo_sync(&disk->self.dev->cache, 0, UINT64_MAX);
         if (!status)
-            status = blockdev_flush(disk->dev);
+            status = blockdev_flush(disk->self.dev);
         if (status && !result)
             result = status;
     }
@@ -486,10 +489,10 @@ errno_t blockdev_sync_all() {
 static void block_stage_init(struct boot_info* info) {
     tailq_init(&disks);
     mutex_init(&disks_lock);
-    errno_t status = devtmpfs_mkdir("block", 0755);
-    if (status && status != EEXIST)
-        log_warn("Unable to create /dev/block (%i)\n", status);
+    errno_t status = sys_subsystem_create("block", &block_sys);
+    if (status)
+        log_warn("Unable to create /sys/block (%i)\n", status);
 }
 
 INIT_TASK(block_stage, "dev.block", block_stage_init);
-INIT_DEPENDS(block_stage, devtmpfs_stage);
+INIT_DEPENDS(block_stage, sysfs_stage);
