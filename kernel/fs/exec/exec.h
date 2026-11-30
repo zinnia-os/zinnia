@@ -25,6 +25,8 @@ struct exec_info {
     const char** argv;
     // Environment variables.
     const char** envp;
+    // Whether exec changes the effective IDs.
+    bool secure;
 
     size_t depth;
 };

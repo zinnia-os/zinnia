@@ -316,7 +316,7 @@ static errno_t elf_load(struct process* proc, struct exec_info* info, uintptr_t*
 
     // Write auxiliary values.
     WRITE_AUXV(AT_NULL, 0);
-    WRITE_AUXV(AT_SECURE, 0);
+    WRITE_AUXV(AT_SECURE, info->secure);
     WRITE_AUXV(AT_PAGESZ, pgsz);
     WRITE_AUXV(AT_PHNUM, exe.phnum);
     WRITE_AUXV(AT_PHENT, exe.phent);

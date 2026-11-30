@@ -101,6 +101,7 @@ static errno_t shebang_load(struct process* proc, struct exec_info* info, uintpt
         .exec_path = info->exec_path,
         .argv = args,
         .envp = info->envp,
+        .secure = info->secure,
         .depth = info->depth + 1,
     };
     status = format->load(proc, &interp_info, out_ip, out_sp);

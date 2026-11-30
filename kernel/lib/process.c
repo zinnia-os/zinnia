@@ -486,6 +486,7 @@ static errno_t load_image(
     const char* path,
     const char** argv,
     const char** envp,
+    bool secure,
     struct vma** out_space,
     uintptr_t* out_ip,
     uintptr_t* out_sp
@@ -501,6 +502,7 @@ static errno_t load_image(
         .exec_path = path,
         .argv = argv,
         .envp = envp,
+        .secure = secure,
     };
     struct exec_format* format = exec_identify(object);
     status = format ? format->load(proc, &info, out_ip, out_sp) : ENOEXEC;
@@ -528,7 +530,7 @@ errno_t process_spawn_init(const char* path, const char** argv, const char** env
     struct vmo* object;
     status = exec_open(proc, path, &object, &proc->exe);
     if (!status) {
-        status = load_image(proc, object, path, argv, envp, &proc->space, &start->ip, &start->sp);
+        status = load_image(proc, object, path, argv, envp, false, &proc->space, &start->ip, &start->sp);
         vmo_unref(object);
     }
     if (status) {
@@ -625,10 +627,43 @@ err_child:
     return status;
 }
 
+struct exec_creds {
+    uid_t euid;
+    gid_t egid;
+    bool secure;
+};
+
+static struct exec_creds exec_creds(struct process* proc, struct vfs_path exe) {
+    mutex_lock(&proc->lock);
+    struct exec_creds creds = {.euid = proc->identity.euid, .egid = proc->identity.egid};
+    const uid_t ruid = proc->identity.uid;
+    const gid_t rgid = proc->identity.gid;
+    mutex_unlock(&proc->lock);
+
+    struct vfs_node* node = exe.mount ? vfs_entry_get_inode(exe.entry) : nullptr;
+    if (node) {
+        // If the FS is mounted with setuids, use the node's UID and GID.
+        if (!(exe.mount->flags & MNT_NOSUID)) {
+            mutex_lock(&node->lock);
+            if (node->mode & __S_ISUID)
+                creds.euid = node->uid;
+            if ((node->mode & (__S_ISGID | __S_IXGRP)) == (__S_ISGID | __S_IXGRP))
+                creds.egid = node->gid;
+            mutex_unlock(&node->lock);
+        }
+        vfs_node_unref(node);
+    }
+
+    // We need to be secure if our effective ID differs from the real ID.
+    creds.secure = creds.euid != ruid || creds.egid != rgid;
+    return creds;
+}
+
 static struct vma* swap_image(
     struct process* proc,
     struct vma* space,
     struct vfs_path exe,
+    const struct exec_creds* creds,
     const char* path,
     const char** argv
 ) {
@@ -645,6 +680,10 @@ static struct vma* swap_image(
     proc->cmdline = cmdline;
     proc->cmdline_len = cmdline_len;
     proc->exe = exe;
+    proc->identity.euid = creds->euid;
+    proc->identity.suid = creds->euid;
+    proc->identity.egid = creds->egid;
+    proc->identity.sgid = creds->egid;
     mutex_unlock(&proc->lock);
 
     drop_exe(old_exe);
@@ -663,9 +702,11 @@ static errno_t do_exec(
     struct task* self = percpu_get()->sched.current;
     struct process* proc = self->process;
 
+    const struct exec_creds creds = exec_creds(proc, exe);
+
     struct vma* space;
     uintptr_t ip, sp;
-    errno_t status = load_image(proc, object, path, argv, envp, &space, &ip, &sp);
+    errno_t status = load_image(proc, object, path, argv, envp, creds.secure, &space, &ip, &sp);
     vmo_unref(object);
     if (status) {
         drop_exe(exe);
@@ -684,7 +725,7 @@ static errno_t do_exec(
     ptimer_clear(proc);
 
     vma_ref(space);
-    struct vma* old = swap_image(proc, space, exe, path, argv);
+    struct vma* old = swap_image(proc, space, exe, &creds, path, argv);
 
     irq_lock();
     self->space = space;
