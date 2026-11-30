@@ -593,4 +593,13 @@ errno_t vfs_create_anon_inode(
     struct vfs_node** out
 );
 
+// Opens a new anonymous file using `file_ops` with `priv` as its private data.
+errno_t vfs_open_anon(
+    const struct vfs_file_ops* file_ops,
+    enum open_flags flags,
+    const struct ident* identity,
+    void* priv,
+    struct vfs_file** out
+);
+
 INIT_EXTERN(vfs_stage);

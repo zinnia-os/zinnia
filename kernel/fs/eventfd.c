@@ -136,23 +136,14 @@ errno_t eventfd_create(
     poll_event_init(&efd->read_event);
     poll_event_init(&efd->write_event);
 
-    struct vfs_node* node;
-    errno_t status = vfs_create_anon_inode(&eventfd_ops, VNODE_ANONYMOUS, 0600, identity, &node);
-    if (status) {
-        mem_free(efd, sizeof(*efd));
-        return status;
-    }
-
     struct vfs_file* file;
-    status = vfs_file_new(node, nullptr, O_RDWR | (flags & O_NONBLOCK), &file);
-    vfs_node_unref(node);
+    errno_t status = vfs_open_anon(&eventfd_ops, O_RDWR | (flags & O_NONBLOCK), identity, efd, &file);
     if (status) {
         mem_free(efd, sizeof(*efd));
         return status;
     }
-    vfs_stream_open(file);
 
-    file->priv = efd;
+    vfs_stream_open(file);
     *out = file;
     return 0;
 }

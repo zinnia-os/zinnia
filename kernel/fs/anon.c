@@ -46,3 +46,26 @@ errno_t vfs_create_anon_inode(
     *out = node;
     return 0;
 }
+
+errno_t vfs_open_anon(
+    const struct vfs_file_ops* file_ops,
+    enum open_flags flags,
+    const struct ident* identity,
+    void* priv,
+    struct vfs_file** out
+) {
+    struct vfs_node* node;
+    errno_t status = vfs_create_anon_inode(file_ops, VNODE_ANONYMOUS, 0600, identity, &node);
+    if (status)
+        return status;
+
+    struct vfs_file* file;
+    status = vfs_file_new(node, nullptr, flags, &file);
+    vfs_node_unref(node);
+    if (status)
+        return status;
+
+    file->priv = priv;
+    *out = file;
+    return 0;
+}

@@ -304,23 +304,14 @@ errno_t epoll_create(const struct ident* identity, struct vfs_file** out) {
     tailq_init(&ep->ready);
     poll_event_init(&ep->wait_event);
 
-    struct vfs_node* node;
-    errno_t status = vfs_create_anon_inode(&epoll_ops, VNODE_ANONYMOUS, 0600, identity, &node);
-    if (status) {
-        mem_free(ep, sizeof(*ep));
-        return status;
-    }
-
     struct vfs_file* file;
-    status = vfs_file_new(node, nullptr, O_RDWR, &file);
-    vfs_node_unref(node);
+    errno_t status = vfs_open_anon(&epoll_ops, O_RDWR, identity, ep, &file);
     if (status) {
         mem_free(ep, sizeof(*ep));
         return status;
     }
-    vfs_stream_open(file);
 
-    file->priv = ep;
+    vfs_stream_open(file);
     *out = file;
     return 0;
 }
