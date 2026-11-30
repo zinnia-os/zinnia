@@ -163,6 +163,7 @@ errno_t irq_line_attach_task(struct irq_line* line, struct irq_handler* handler,
             return status;
         }
         sched_set_priority(it->task, SCHED_PRIO_IRQ);
+        it->task->irq_task = true;
         sched_add_task(&percpu_get()->sched, it->task);
         line->task = it;
     }

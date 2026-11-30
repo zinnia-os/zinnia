@@ -68,6 +68,11 @@ struct process {
     _Atomic(struct task*) single_task;
     struct poll_event threads_event;
 
+    _Atomic(uint64_t) dead_utime_ns;
+    _Atomic(uint64_t) dead_stime_ns;
+    _Atomic(uint64_t) child_utime_ns;
+    _Atomic(uint64_t) child_stime_ns;
+
     mutex_t lock;
     char name[PROCESS_NAME_MAX];
     char* cmdline;
@@ -105,6 +110,7 @@ uint8_t process_priority(struct process* proc);
 void process_attach_task(struct process* proc, struct task* task);
 void process_detach_task(struct process* proc, struct task* task);
 bool process_single_thread(struct process* proc);
+void process_times(struct process* proc, uint64_t* utime_ns, uint64_t* stime_ns);
 bool process_task_must_exit(struct task* task);
 
 errno_t process_spawn_init(const char* path, const char** argv, const char** envp);

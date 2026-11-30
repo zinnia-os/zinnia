@@ -41,6 +41,21 @@ constexpr uint8_t SCHED_FEEDBACK_DEPTH = 8;
 constexpr uint64_t SCHED_DEFAULT_SLICE_NS = 10'000'000;
 constexpr uint64_t SCHED_DEFAULT_BOOST_INTERVAL_NS = 1'000'000'000;
 
+enum sched_time : uint8_t {
+    SCHED_TIME_USER,
+    SCHED_TIME_SYSTEM,
+    SCHED_TIME_IRQ,
+    SCHED_TIME_IDLE,
+    SCHED_TIME_COUNT,
+};
+
+struct sched_acct {
+    struct timer tick;
+    uint64_t stamp;
+    bool from_user;
+    _Atomic(uint64_t) time[SCHED_TIME_COUNT];
+};
+
 extern _Atomic(uint64_t) sched_time_slice_ns;
 extern _Atomic(uint64_t) sched_boost_interval_ns;
 
@@ -84,6 +99,10 @@ struct task {
 
     struct task_signals signals;
 
+    _Atomic(uint64_t) utime_ns;
+    _Atomic(uint64_t) stime_ns;
+    bool irq_task;
+
     tailq_link(struct task) next;
 };
 
@@ -111,6 +130,8 @@ struct scheduler {
     bool owe_preempt;
     uint64_t slice_start;
     uint64_t boost_epoch;
+
+    struct sched_acct acct;
 };
 
 typedef void (*task_fn_t)(uintptr_t arg0);
@@ -124,6 +145,7 @@ void task_unlock(struct task* task);
 void task_entry(task_fn_t entry, uintptr_t arg0, struct task* prev);
 
 void sched_init(struct scheduler* sched);
+void sched_acct_enter(bool from_user);
 void sched_reschedule(struct scheduler* sched);
 void sched_yield(struct scheduler* sched);
 void sched_add_task(struct scheduler* sched, struct task* task);

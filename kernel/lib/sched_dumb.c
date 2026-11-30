@@ -29,6 +29,7 @@ static void idle_func(uintptr_t) {
 
 constexpr int32_t SCHED_CPU_IDLE = -1;
 constexpr int32_t SCHED_CPU_CLAIMED = -2;
+constexpr uint64_t SCHED_ACCT_TICK_NS = SCHED_DEFAULT_SLICE_NS;
 
 static _Atomic(struct scheduler*) all_cpus;
 
@@ -39,6 +40,40 @@ static struct percpu* cpu_of(struct scheduler* sched) {
 static void preempt_tick(struct timer* timer) {
     struct scheduler* sched = containerof(timer, struct scheduler, preempt_timer);
     sched->need_resched = true;
+}
+
+// Only the owning CPU writes these counters, so a plain load and store is enough.
+static void acct_add(_Atomic(uint64_t)* counter, uint64_t delta) {
+    atomic_store(counter, atomic_load(counter, ATOMIC_RELAXED) + delta, ATOMIC_RELAXED);
+}
+
+void sched_acct_enter(bool from_user) {
+    percpu_get()->sched.acct.from_user = from_user;
+}
+
+static void acct_tick(struct timer* timer) {
+    struct scheduler* sched = containerof(timer, struct scheduler, acct.tick);
+    struct sched_acct* acct = &sched->acct;
+    struct task* task = sched->current;
+
+    const uint64_t now = clock_get_elapsed_ns();
+    const uint64_t delta = now > acct->stamp ? now - acct->stamp : 0;
+    acct->stamp = now;
+    timer_arm(timer, now + SCHED_ACCT_TICK_NS);
+
+    enum sched_time as = SCHED_TIME_SYSTEM;
+    if (!task || task == sched->idle_task)
+        as = SCHED_TIME_IDLE;
+    else if (acct->from_user)
+        as = SCHED_TIME_USER;
+    else if (task->irq_task)
+        as = SCHED_TIME_IRQ;
+    acct_add(&acct->time[as], delta);
+
+    if (as == SCHED_TIME_USER)
+        acct_add(&task->utime_ns, delta);
+    else if (as != SCHED_TIME_IDLE)
+        acct_add(&task->stime_ns, delta);
 }
 
 static void start_time_slice(struct scheduler* sched, struct task* task, uint64_t now) {
@@ -76,7 +111,10 @@ void sched_init(struct scheduler* sched) {
     timer_cpu_init();
     timer_init(&sched->preempt_timer, preempt_tick);
     sched->boost_epoch = 0;
-    start_time_slice(sched, boot_task, clock_get_elapsed_ns());
+    sched->acct.stamp = clock_get_elapsed_ns();
+    timer_init(&sched->acct.tick, acct_tick);
+    timer_arm(&sched->acct.tick, sched->acct.stamp + SCHED_ACCT_TICK_NS);
+    start_time_slice(sched, boot_task, sched->acct.stamp);
 
     log("sched: Scheduler initialized\n");
 }

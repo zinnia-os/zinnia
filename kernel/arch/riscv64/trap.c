@@ -33,6 +33,8 @@ void trap_handler(arch_context_t* ctx) {
     asm volatile("csrr %0, stval" : "=r"(stval));
     struct percpu* cpu = percpu_get();
     const bool from_user = !(ctx->sstatus & SSTATUS_SPP);
+    if (scause != EXC_ECALL_U)
+        sched_acct_enter(from_user);
 
     if (scause == (SCAUSE_INTERRUPT | IRQ_S_TIMER)) {
         sbi_set_timer(UINT64_MAX);

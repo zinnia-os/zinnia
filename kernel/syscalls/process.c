@@ -7,8 +7,10 @@
 #include <lib/process.h>
 #include <lib/sched.h>
 #include <lib/signal.h>
+#include <lib/time.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
+#include <mem/vma.h>
 #include <syscalls/private.h>
 #include <syscalls/syscall.h>
 #include <string.h>
@@ -789,8 +791,29 @@ struct syscall_ret sys_getrusage(int who, __user struct __rusage* usage) {
         ret.error = EINVAL;
         return ret;
     }
-    const struct __rusage zero = {};
-    if (!usercopy_write(usage, &zero, sizeof(zero)))
+    struct task* self = percpu_get()->sched.current;
+    struct process* proc = self->process;
+    uint64_t utime, stime;
+    if (who == __RUSAGE_THREAD) {
+        utime = atomic_load(&self->utime_ns, ATOMIC_RELAXED);
+        stime = atomic_load(&self->stime_ns, ATOMIC_RELAXED);
+    } else if (who == __RUSAGE_CHILDREN) {
+        utime = atomic_load(&proc->child_utime_ns, ATOMIC_RELAXED);
+        stime = atomic_load(&proc->child_stime_ns, ATOMIC_RELAXED);
+    } else {
+        process_times(proc, &utime, &stime);
+    }
+
+    struct __rusage result = {
+        .ru_utime = time_tv_from_nano(utime),
+        .ru_stime = time_tv_from_nano(stime),
+    };
+    if (who == __RUSAGE_SELF) {
+        mutex_lock(&proc->lock);
+        result.ru_maxrss = proc->space ? vma_resident_size(proc->space) / 1024 : 0;
+        mutex_unlock(&proc->lock);
+    }
+    if (!usercopy_write(usage, &result, sizeof(result)))
         ret.error = EFAULT;
     return ret;
 }

@@ -213,6 +213,19 @@ static char* cmdline_clone(struct process* proc, size_t* out_len) {
     return copy;
 }
 
+void process_times(struct process* proc, uint64_t* utime_ns, uint64_t* stime_ns) {
+    uint64_t utime = atomic_load(&proc->dead_utime_ns, ATOMIC_RELAXED);
+    uint64_t stime = atomic_load(&proc->dead_stime_ns, ATOMIC_RELAXED);
+    spin_lock(&proc->tasks_lock);
+    for (struct task* task = tailq_first(&proc->tasks); task; task = tailq_next(task, process_link)) {
+        utime += atomic_load(&task->utime_ns, ATOMIC_RELAXED);
+        stime += atomic_load(&task->stime_ns, ATOMIC_RELAXED);
+    }
+    spin_unlock(&proc->tasks_lock);
+    *utime_ns = utime;
+    *stime_ns = stime;
+}
+
 struct process* process_kernel() {
     if (!atomic_load(&kernel_process_ready, ATOMIC_ACQUIRE)) {
         process_init_common(&kernel_process);
@@ -276,6 +289,8 @@ void process_attach_task(struct process* proc, struct task* task) {
 void process_detach_task(struct process* proc, struct task* task) {
     spin_lock(&proc->tasks_lock);
     tailq_remove(&proc->tasks, task, process_link);
+    atomic_fetch_add(&proc->dead_utime_ns, atomic_load(&task->utime_ns, ATOMIC_RELAXED), ATOMIC_RELAXED);
+    atomic_fetch_add(&proc->dead_stime_ns, atomic_load(&task->stime_ns, ATOMIC_RELAXED), ATOMIC_RELAXED);
     spin_unlock(&proc->tasks_lock);
     poll_event_notify(&proc->threads_event);
 }
@@ -889,6 +904,20 @@ static bool take_stop_or_continue(struct process* child, int options, struct wai
     return found;
 }
 
+static void reap(struct process* parent, struct process* child) {
+    rwlock_write_lock(&pid_lock);
+    hashmap_remove(&pid_table, child->pid, hashmap_hash_default, hashmap_eq_default);
+    rwlock_write_unlock(&pid_lock);
+
+    uint64_t utime, stime;
+    process_times(child, &utime, &stime);
+    utime += atomic_load(&child->child_utime_ns, ATOMIC_RELAXED);
+    stime += atomic_load(&child->child_stime_ns, ATOMIC_RELAXED);
+    atomic_fetch_add(&parent->child_utime_ns, utime, ATOMIC_RELAXED);
+    atomic_fetch_add(&parent->child_stime_ns, stime, ATOMIC_RELAXED);
+    process_unref(child);
+}
+
 errno_t process_wait(pid_t selector, int options, struct wait_result* out) {
     struct process* self = process_current();
     *out = (struct wait_result){};
@@ -935,12 +964,8 @@ errno_t process_wait(pid_t selector, int options, struct wait_result* out) {
 
         if (reported) {
             mutex_unlock(&tree_lock);
-            if (reaped) {
-                rwlock_write_lock(&pid_lock);
-                hashmap_remove(&pid_table, reaped->pid, hashmap_hash_default, hashmap_eq_default);
-                rwlock_write_unlock(&pid_lock);
-                process_unref(reaped);
-            }
+            if (reaped)
+                reap(self, reaped);
             break;
         }
 

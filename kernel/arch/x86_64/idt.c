@@ -48,6 +48,7 @@ void interrupt_handler(arch_context_t* ctx) {
     struct arch_percpu* arch_cpu = percpu_ref(arch_data);
     uint64_t isr = ctx->isr;
     const bool from_user = (ctx->cs & CPL_USER) == CPL_USER;
+    sched_acct_enter(from_user);
 
     switch (isr) {
     case IDT_PF:
