@@ -451,6 +451,11 @@ struct drm_mode_get_blob {
     __zn_u64 data;
 };
 
+#define DRM_MODE_PAGE_FLIP_EVENT 0x01
+
+#define DRM_EVENT_VBLANK        0x01
+#define DRM_EVENT_FLIP_COMPLETE 0x02
+
 struct drm_mode_crtc_page_flip {
     __zn_u32 crtc_id;
     __zn_u32 fb_id;
@@ -510,6 +515,8 @@ struct drm_mode_obj_get_properties {
     __zn_u32 obj_id;
     __zn_u32 obj_type;
 };
+
+#define DRM_MODE_ATOMIC_TEST_ONLY 0x0100
 
 struct drm_mode_atomic {
     __zn_u32 flags;
