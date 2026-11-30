@@ -20,6 +20,8 @@
 #include <zinnia/resource.h>
 
 constexpr size_t PROCESS_INITIAL_FDS = 64;
+constexpr size_t PROCESS_NAME_MAX = 128;
+constexpr size_t PROCESS_CMDLINE_MAX = 4096;
 extern _Atomic(uint64_t) process_default_fds;
 extern _Atomic(uint64_t) process_max_fds;
 
@@ -67,9 +69,13 @@ struct process {
     struct poll_event threads_event;
 
     mutex_t lock;
+    char name[PROCESS_NAME_MAX];
+    char* cmdline;
+    size_t cmdline_len;
     struct vma* space;
     struct vfs_path root;
     struct vfs_path cwd;
+    struct vfs_path exe;
     struct ident identity;
     mode_t umask;
     int8_t nice;

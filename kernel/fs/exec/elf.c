@@ -204,7 +204,7 @@ static errno_t elf_load(struct process* proc, struct exec_info* info, uintptr_t*
     uintptr_t interp_base = 0;
     if (!err && interp_path) {
         struct vmo* interp;
-        err = exec_open(proc, interp_path, &interp);
+        err = exec_open(proc, interp_path, &interp, nullptr);
         if (!err) {
             struct elf_image ld;
             if (!elf_identify(interp))

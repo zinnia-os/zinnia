@@ -177,11 +177,48 @@ static void process_init_common(struct process* proc) {
     ptimer_set_init(&proc->ptimers);
 }
 
+static void cmdline_free(char* cmdline, size_t len) {
+    if (cmdline)
+        mem_free(cmdline, len);
+}
+
+static char* cmdline_build(const char** argv, size_t* out_len) {
+    size_t len = 0;
+    for (size_t i = 0; argv[i] && len < PROCESS_CMDLINE_MAX; i++)
+        len += strlen(argv[i]) + 1;
+    len = MIN(len, PROCESS_CMDLINE_MAX);
+
+    char* buf = len ? mem_alloc(len, 0) : nullptr;
+    if (!buf) {
+        *out_len = 0;
+        return nullptr;
+    }
+
+    size_t pos = 0;
+    for (size_t i = 0; argv[i] && pos < len; i++) {
+        const size_t n = MIN(strlen(argv[i]) + 1, len - pos);
+        memcpy(buf + pos, argv[i], n);
+        pos += n;
+    }
+    buf[len - 1] = '\0';
+    *out_len = len;
+    return buf;
+}
+
+static char* cmdline_clone(struct process* proc, size_t* out_len) {
+    char* copy = proc->cmdline_len ? mem_alloc(proc->cmdline_len, 0) : nullptr;
+    if (copy)
+        memcpy(copy, proc->cmdline, proc->cmdline_len);
+    *out_len = copy ? proc->cmdline_len : 0;
+    return copy;
+}
+
 struct process* process_kernel() {
     if (!atomic_load(&kernel_process_ready, ATOMIC_ACQUIRE)) {
         process_init_common(&kernel_process);
         kernel_process.pid = 0;
         kernel_process.space = &kernel_vma;
+        strncpy(kernel_process.name, "kernel", sizeof(kernel_process.name));
         signal_process_init(&kernel_process, nullptr);
         hashmap_init(&pid_table);
         atomic_store(&kernel_process_ready, true, ATOMIC_RELEASE);
@@ -200,6 +237,7 @@ void process_unref(struct process* proc) {
         vma_unref(proc->space);
     vec_destroy(&proc->identity.groups);
     fd_table_destroy(&proc->files);
+    cmdline_free(proc->cmdline, proc->cmdline_len);
     mem_free(proc, sizeof(*proc));
 }
 
@@ -289,6 +327,16 @@ static struct process* current_process() {
     return percpu_get()->sched.current->process;
 }
 
+static void drop_exe(struct vfs_path exe) {
+    if (exe.mount)
+        vfs_path_drop(exe);
+}
+
+static void set_exec_name(char* buf, size_t size, const char* path, const char** argv) {
+    memset(buf, 0, size);
+    strncpy(buf, argv[0] ? argv[0] : path, size - 1);
+}
+
 static void rlimit_init(struct process_rlimit* limit, rlim_t cur, rlim_t max) {
     atomic_init(&limit->cur, cur);
     limit->max = max;
@@ -304,6 +352,7 @@ static void process_discard(struct process* proc) {
         tty_unref(tty);
     vfs_path_drop(proc->root);
     vfs_path_drop(proc->cwd);
+    drop_exe(proc->exe);
     process_unref(proc);
 }
 
@@ -333,8 +382,12 @@ static errno_t process_alloc(struct process* parent, struct process** out) {
     }
 
     mutex_lock(&parent->lock);
+    memcpy(proc->name, parent->name, sizeof(proc->name));
+    proc->cmdline = cmdline_clone(parent, &proc->cmdline_len);
     proc->root = vfs_path_clone(parent->root);
     proc->cwd = vfs_path_clone(parent->cwd);
+    if (parent->exe.mount)
+        proc->exe = vfs_path_clone(parent->exe);
     proc->umask = parent->umask;
     proc->nice = parent->nice;
     for (size_t i = 0; i < countof(proc->limits); i++)
@@ -450,7 +503,7 @@ errno_t process_spawn_init(const char* path, const char** argv, const char** env
     }
 
     struct vmo* object;
-    status = exec_open(proc, path, &object);
+    status = exec_open(proc, path, &object, &proc->exe);
     if (!status) {
         status = load_image(proc, object, path, argv, envp, &proc->space, &start->ip, &start->sp);
         vmo_unref(object);
@@ -480,6 +533,9 @@ errno_t process_spawn_init(const char* path, const char** argv, const char** env
             process_fd_replace(proc, fd, console, false);
         vfs_file_unref(console);
     }
+
+    set_exec_name(proc->name, sizeof(proc->name), path, argv);
+    proc->cmdline = cmdline_build(argv, &proc->cmdline_len);
 
     struct task* task;
     status = task_create(argv[0], proc, sched_to_user, (uintptr_t)start, &task);
@@ -546,8 +602,36 @@ err_child:
     return status;
 }
 
+static struct vma* swap_image(
+    struct process* proc,
+    struct vma* space,
+    struct vfs_path exe,
+    const char* path,
+    const char** argv
+) {
+    size_t cmdline_len;
+    char* cmdline = cmdline_build(argv, &cmdline_len);
+
+    mutex_lock(&proc->lock);
+    struct vma* old_space = proc->space;
+    char* old_cmdline = proc->cmdline;
+    const size_t old_cmdline_len = proc->cmdline_len;
+    const struct vfs_path old_exe = proc->exe;
+    proc->space = space;
+    set_exec_name(proc->name, sizeof(proc->name), path, argv);
+    proc->cmdline = cmdline;
+    proc->cmdline_len = cmdline_len;
+    proc->exe = exe;
+    mutex_unlock(&proc->lock);
+
+    drop_exe(old_exe);
+    cmdline_free(old_cmdline, old_cmdline_len);
+    return old_space;
+}
+
 static errno_t do_exec(
     struct vmo* object,
+    struct vfs_path exe,
     const char* path,
     const char** argv,
     const char** envp,
@@ -560,10 +644,13 @@ static errno_t do_exec(
     uintptr_t ip, sp;
     errno_t status = load_image(proc, object, path, argv, envp, &space, &ip, &sp);
     vmo_unref(object);
-    if (status)
+    if (status) {
+        drop_exe(exe);
         return status;
+    }
 
     if (!process_single_thread(proc)) {
+        drop_exe(exe);
         vma_unref(space);
         sched_exit();
     }
@@ -574,10 +661,7 @@ static errno_t do_exec(
     ptimer_clear(proc);
 
     vma_ref(space);
-    mutex_lock(&proc->lock);
-    struct vma* old = proc->space;
-    proc->space = space;
-    mutex_unlock(&proc->lock);
+    struct vma* old = swap_image(proc, space, exe, path, argv);
 
     irq_lock();
     self->space = space;
@@ -587,7 +671,7 @@ static errno_t do_exec(
     vma_unref(old);
     vma_unref(old);
 
-    strncpy(self->name, argv[0] ? argv[0] : path, sizeof(self->name) - 1);
+    set_exec_name(self->name, sizeof(self->name), path, argv);
     arch_context_init_user(ctx, ip, sp);
     atomic_store(&proc->single_task, nullptr, ATOMIC_RELEASE);
     return 0;
@@ -595,10 +679,11 @@ static errno_t do_exec(
 
 errno_t process_exec(const char* path, const char** argv, const char** envp, arch_context_t* ctx) {
     struct vmo* object;
-    errno_t status = exec_open(current_process(), path, &object);
+    struct vfs_path exe;
+    errno_t status = exec_open(current_process(), path, &object, &exe);
     if (status)
         return status;
-    return do_exec(object, path, argv, envp, ctx);
+    return do_exec(object, exe, path, argv, envp, ctx);
 }
 
 errno_t process_fexec(
@@ -612,7 +697,8 @@ errno_t process_fexec(
     errno_t status = exec_file_object(current_process(), file, &object);
     if (status)
         return status;
-    return do_exec(object, exec_path, argv, envp, ctx);
+    const struct vfs_path exe = file->has_path ? vfs_path_clone(file->path) : (struct vfs_path){};
+    return do_exec(object, exe, exec_path, argv, envp, ctx);
 }
 
 static void thread_start(uintptr_t info) {
@@ -687,11 +773,14 @@ static void do_exit(int wait_status, int code, int info) {
     mutex_lock(&proc->lock);
     vfs_path_drop(proc->root);
     vfs_path_drop(proc->cwd);
+    struct vfs_path exe = proc->exe;
     proc->root = (struct vfs_path){};
     proc->cwd = (struct vfs_path){};
+    proc->exe = (struct vfs_path){};
     struct vma* space = proc->space;
     proc->space = nullptr;
     mutex_unlock(&proc->lock);
+    drop_exe(exe);
     vma_unref(space);
 
     struct process* init = process_lookup(1);

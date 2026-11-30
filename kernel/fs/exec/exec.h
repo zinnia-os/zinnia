@@ -9,6 +9,7 @@
 
 struct process;
 struct vfs_file;
+struct vfs_path;
 struct vma;
 struct vmo;
 
@@ -48,6 +49,7 @@ struct exec_format* exec_identify(struct vmo* obj);
 // Installs a new executable format.
 void exec_register(struct exec_format* format);
 
-errno_t exec_open(struct process* proc, const char* path, struct vmo** out);
+// Opens the executable at `path` and, if `out_exe` is set, returns its resolved path there.
+errno_t exec_open(struct process* proc, const char* path, struct vmo** out, struct vfs_path* out_exe);
 
 errno_t exec_file_object(struct process* proc, struct vfs_file* file, struct vmo** out);

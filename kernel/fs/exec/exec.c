@@ -27,7 +27,7 @@ void exec_register(struct exec_format* format) {
     log("exec: Registered new exec format \"%s\"\n", format->name);
 }
 
-errno_t exec_open(struct process* proc, const char* path, struct vmo** out) {
+errno_t exec_open(struct process* proc, const char* path, struct vmo** out, struct vfs_path* out_exe) {
     mutex_lock(&proc->lock);
     struct vfs_path root = vfs_path_clone(proc->root);
     struct vfs_path cwd = vfs_path_clone(proc->cwd);
@@ -41,6 +41,8 @@ errno_t exec_open(struct process* proc, const char* path, struct vmo** out) {
         return status;
 
     status = exec_file_object(proc, file, out);
+    if (!status && out_exe)
+        *out_exe = file->has_path ? vfs_path_clone(file->path) : (struct vfs_path){};
     vfs_file_unref(file);
     return status;
 }

@@ -84,7 +84,7 @@ static errno_t shebang_load(struct process* proc, struct exec_info* info, uintpt
     const char* interp_path = args[0];
 
     struct vmo* object;
-    status = exec_open(proc, interp_path, &object);
+    status = exec_open(proc, interp_path, &object, nullptr);
     if (status)
         goto free_args;
 
