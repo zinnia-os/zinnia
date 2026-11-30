@@ -94,6 +94,8 @@ struct process {
 };
 
 struct process* process_kernel();
+struct process* process_current();
+void process_root_cwd(struct process* proc, struct vfs_path* out_root, struct vfs_path* out_cwd);
 void process_ref(struct process* proc);
 void process_unref(struct process* proc);
 struct process* process_lookup(pid_t pid);

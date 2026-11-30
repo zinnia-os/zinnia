@@ -51,14 +51,6 @@ static void set_status_flags(struct vfs_file* file, enum open_flags mask, enum o
     mutex_unlock(&file->lock);
 }
 
-static void get_root_cwd(struct process* proc, struct vfs_path* out_root, struct vfs_path* out_cwd) {
-    mutex_lock(&proc->lock);
-    *out_root = vfs_path_clone(proc->root);
-    if (out_cwd)
-        *out_cwd = vfs_path_clone(proc->cwd);
-    mutex_unlock(&proc->lock);
-}
-
 static errno_t get_at_start(
     struct process* proc,
     int dirfd,
@@ -67,7 +59,7 @@ static errno_t get_at_start(
     struct vfs_path* out_start
 ) {
     struct vfs_path root, cwd;
-    get_root_cwd(proc, &root, &cwd);
+    process_root_cwd(proc, &root, &cwd);
 
     if (dirfd != __AT_FDCWD && path[0] != '/') {
         struct vfs_file* dir = process_fd_get(proc, dirfd);
@@ -145,7 +137,7 @@ static errno_t get_at_node(
 
 static errno_t lookup_dir(struct process* proc, const char* path, struct vfs_path* out) {
     struct vfs_path root, cwd;
-    get_root_cwd(proc, &root, &cwd);
+    process_root_cwd(proc, &root, &cwd);
 
     struct vfs_path target;
     errno_t status =
@@ -545,7 +537,7 @@ struct syscall_ret sys_getcwd(__user char* buf, size_t len) {
 
     struct process* proc = self();
     struct vfs_path root, cwd;
-    get_root_cwd(proc, &root, &cwd);
+    process_root_cwd(proc, &root, &cwd);
 
     char* kbuf = mem_alloc(__PATH_MAX, ALLOC_NOZERO);
     if (!kbuf)

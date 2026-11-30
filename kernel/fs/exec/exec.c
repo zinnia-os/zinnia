@@ -28,10 +28,8 @@ void exec_register(struct exec_format* format) {
 }
 
 errno_t exec_open(struct process* proc, const char* path, struct vmo** out, struct vfs_path* out_exe) {
-    mutex_lock(&proc->lock);
-    struct vfs_path root = vfs_path_clone(proc->root);
-    struct vfs_path cwd = vfs_path_clone(proc->cwd);
-    mutex_unlock(&proc->lock);
+    struct vfs_path root, cwd;
+    process_root_cwd(proc, &root, &cwd);
 
     struct vfs_file* file;
     errno_t status = vfs_file_open(root, cwd, path, O_RDONLY | O_EXEC, 0, &proc->identity, &file);

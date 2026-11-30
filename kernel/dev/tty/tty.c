@@ -31,10 +31,6 @@ static struct chardev ctty_dev;
 static struct chardev console_dev;
 static struct sys_node* tty_sys;
 
-static struct process* current_process() {
-    return percpu_get()->sched.current->process;
-}
-
 static bool is_cc(const struct __termios* t, size_t idx, char c) {
     return t->c_cc[idx] != 0 && t->c_cc[idx] == (__cc_t)c;
 }
@@ -421,7 +417,7 @@ void tty_detach_session_locked(struct tty* tty) {
 
 static errno_t get_session_value(struct tty* tty, bool want_session, uintptr_t arg) {
     process_session_lock();
-    errno_t status = require_ctty_locked(tty, current_process());
+    errno_t status = require_ctty_locked(tty, process_current());
     const pid_t value = want_session ? tty->session : tty->pgrp;
     process_session_unlock();
     return status ? status : write_int(arg, value);
@@ -499,7 +495,7 @@ errno_t tty_ioctl(struct tty* tty, struct vfs_file* file, uintptr_t request, uin
         if (status)
             return status;
 
-        struct process* proc = current_process();
+        struct process* proc = process_current();
         process_session_lock();
         status = require_ctty_locked(tty, proc);
         if (!status && !process_pgrp_in_session(pgrp, proc->sid))
@@ -511,7 +507,7 @@ errno_t tty_ioctl(struct tty* tty, struct vfs_file* file, uintptr_t request, uin
     }
     case TIOCSCTTY: {
         // Make this the controlling terminal of our session and drop the old one.
-        struct process* proc = current_process();
+        struct process* proc = process_current();
         errno_t status = 0;
         process_session_lock();
         if (proc->sid != proc->pid) {
@@ -533,7 +529,7 @@ errno_t tty_ioctl(struct tty* tty, struct vfs_file* file, uintptr_t request, uin
     }
     case TIOCNOTTY: {
         // Give up the controlling terminal.
-        struct process* proc = current_process();
+        struct process* proc = process_current();
         process_session_lock();
         errno_t status = require_ctty_locked(tty, proc);
         if (!status) {
@@ -548,7 +544,7 @@ errno_t tty_ioctl(struct tty* tty, struct vfs_file* file, uintptr_t request, uin
         return status;
     }
     case TIOCCONS:
-        if (current_process()->identity.euid != 0)
+        if (process_current()->identity.euid != 0)
             return EPERM;
         return console_activate_tty(tty);
     default:
@@ -684,7 +680,7 @@ static errno_t attach_borrowed(struct tty* tty, struct vfs_file* file) {
 }
 
 static errno_t ctty_open(struct chardev* dev, struct vfs_file* file) {
-    struct process* proc = current_process();
+    struct process* proc = process_current();
 
     process_session_lock();
     struct tty* tty = proc->ctty;

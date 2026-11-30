@@ -323,7 +323,7 @@ bool process_single_thread(struct process* proc) {
     return true;
 }
 
-static struct process* current_process() {
+struct process* process_current() {
     return percpu_get()->sched.current->process;
 }
 
@@ -335,6 +335,14 @@ static void drop_exe(struct vfs_path exe) {
 static void set_exec_name(char* buf, size_t size, const char* path, const char** argv) {
     memset(buf, 0, size);
     strncpy(buf, argv[0] ? argv[0] : path, size - 1);
+}
+
+void process_root_cwd(struct process* proc, struct vfs_path* out_root, struct vfs_path* out_cwd) {
+    mutex_lock(&proc->lock);
+    *out_root = vfs_path_clone(proc->root);
+    if (out_cwd)
+        *out_cwd = vfs_path_clone(proc->cwd);
+    mutex_unlock(&proc->lock);
 }
 
 static void rlimit_init(struct process_rlimit* limit, rlim_t cur, rlim_t max) {
@@ -680,7 +688,7 @@ static errno_t do_exec(
 errno_t process_exec(const char* path, const char** argv, const char** envp, arch_context_t* ctx) {
     struct vmo* object;
     struct vfs_path exe;
-    errno_t status = exec_open(current_process(), path, &object, &exe);
+    errno_t status = exec_open(process_current(), path, &object, &exe);
     if (status)
         return status;
     return do_exec(object, exe, path, argv, envp, ctx);
@@ -694,7 +702,7 @@ errno_t process_fexec(
     arch_context_t* ctx
 ) {
     struct vmo* object;
-    errno_t status = exec_file_object(current_process(), file, &object);
+    errno_t status = exec_file_object(process_current(), file, &object);
     if (status)
         return status;
     const struct vfs_path exe = file->has_path ? vfs_path_clone(file->path) : (struct vfs_path){};
@@ -731,7 +739,7 @@ errno_t process_thread_create(uintptr_t ip, uintptr_t sp, size_t* out_tid) {
 }
 
 void process_thread_exit() {
-    struct process* proc = current_process();
+    struct process* proc = process_current();
     spin_lock(&proc->tasks_lock);
     const bool last = --proc->thread_count == 0;
     spin_unlock(&proc->tasks_lock);
@@ -743,7 +751,7 @@ void process_thread_exit() {
 
 [[noreturn]]
 static void do_exit(int wait_status, int code, int info) {
-    struct process* proc = current_process();
+    struct process* proc = process_current();
     assert(proc != &kernel_process, "The kernel process can't exit");
     assert(proc->pid != 1, "Attempted to kill init with status %#x", wait_status);
 
@@ -882,7 +890,7 @@ static bool take_stop_or_continue(struct process* child, int options, struct wai
 }
 
 errno_t process_wait(pid_t selector, int options, struct wait_result* out) {
-    struct process* self = current_process();
+    struct process* self = process_current();
     *out = (struct wait_result){};
 
     struct poll_table table;
