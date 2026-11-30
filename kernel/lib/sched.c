@@ -11,6 +11,7 @@
 #include <lib/sched_private.h>
 #include <lib/spin.h>
 #include <lib/tailq.h>
+#include <lib/tunable.h>
 #include <lib/turnstile.h>
 #include <mem/alloc.h>
 #include <mem/stack.h>
@@ -70,7 +71,7 @@ static void task_init_common(struct task* task, const char* name, struct process
     atomic_store(&task->lockp, &task->lock, ATOMIC_RELAXED);
     strncpy(task->name, name, sizeof(task->name));
     task->base_prio = process_priority(proc);
-    task->time_slice = SCHED_TIME_SLICE_NS;
+    task->time_slice = atomic_load(&sched_time_slice_ns, ATOMIC_RELAXED);
     task->penalty = 0;
     task->feedback_epoch = 0;
     atomic_store(&task->priority, task->base_prio, ATOMIC_RELAXED);
@@ -93,6 +94,12 @@ errno_t task_create_current(const char* name, struct process* proc, struct task*
     *out = task;
     return 0;
 }
+
+_Atomic(uint64_t) sched_time_slice_ns = SCHED_DEFAULT_SLICE_NS;
+_Atomic(uint64_t) sched_boost_interval_ns = SCHED_DEFAULT_BOOST_INTERVAL_NS;
+
+TUNABLE("sched_time_slice_ns", &sched_time_slice_ns, 100'000, 1'000'000'000, nullptr);
+TUNABLE("sched_boost_interval_ns", &sched_boost_interval_ns, 1'000'000, 60'000'000'000, nullptr);
 
 constexpr size_t KERNEL_STACK_SIZE = 16 * 1024;
 

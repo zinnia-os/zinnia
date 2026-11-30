@@ -124,7 +124,7 @@ static void refresh_prio(struct task* task) {
 }
 
 static size_t quantum(struct task* task) {
-    return SCHED_TIME_SLICE_NS * (task->penalty + 1);
+    return atomic_load(&sched_time_slice_ns, ATOMIC_RELAXED) * (task->penalty + 1);
 }
 
 static void feedback_reset(struct scheduler* sched, struct task* task) {
@@ -191,7 +191,7 @@ void sched_add_task(struct scheduler* sched, struct task* task) {
 
 static struct task* next_task(struct scheduler* sched, uint64_t now) {
     spin_lock(&sched->lock);
-    uint64_t epoch = now / SCHED_BOOST_INTERVAL_NS;
+    uint64_t epoch = now / atomic_load(&sched_boost_interval_ns, ATOMIC_RELAXED);
     if (epoch > sched->boost_epoch) {
         sched->boost_epoch = epoch;
         boost(sched);

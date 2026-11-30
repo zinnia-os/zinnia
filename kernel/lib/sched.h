@@ -37,9 +37,12 @@ enum sched_prio : uint8_t {
     SCHED_PRIO_COUNT = SCHED_PRIO_MAX + 1,
 };
 
-constexpr size_t SCHED_TIME_SLICE_NS = 10'000'000;
 constexpr uint8_t SCHED_FEEDBACK_DEPTH = 8;
-constexpr uint64_t SCHED_BOOST_INTERVAL_NS = 1'000'000'000;
+constexpr uint64_t SCHED_DEFAULT_SLICE_NS = 10'000'000;
+constexpr uint64_t SCHED_DEFAULT_BOOST_INTERVAL_NS = 1'000'000'000;
+
+extern _Atomic(uint64_t) sched_time_slice_ns;
+extern _Atomic(uint64_t) sched_boost_interval_ns;
 
 struct process;
 struct turnstile;
