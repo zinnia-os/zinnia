@@ -73,6 +73,7 @@ constexpr uint8_t PCI_NUM_FUNCTIONS = 8;
 
 enum pci_cap_id : uint8_t {
     PCI_CAP_MSI = 0x05,
+    PCI_CAP_VENDOR = 0x09,
     PCI_CAP_PCIE = 0x10,
     PCI_CAP_MSIX = 0x11,
 };
