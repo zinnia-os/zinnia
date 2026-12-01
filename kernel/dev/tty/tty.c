@@ -378,7 +378,7 @@ static void flush_input_locked(struct tty* tty) {
     tty->eof_pending = 0;
 }
 
-static errno_t write_int(uintptr_t arg, int value) {
+errno_t tty_write_int(uintptr_t arg, int value) {
     return usercopy_write((__user void*)arg, &value, sizeof(value)) ? 0 : EFAULT;
 }
 
@@ -420,7 +420,7 @@ static errno_t get_session_value(struct tty* tty, bool want_session, uintptr_t a
     errno_t status = require_ctty_locked(tty, process_current());
     const pid_t value = want_session ? tty->session : tty->pgrp;
     process_session_unlock();
-    return status ? status : write_int(arg, value);
+    return status ? status : tty_write_int(arg, value);
 }
 
 void tty_set_winsize(struct tty* tty, const struct __winsize* winsize) {
@@ -471,7 +471,7 @@ errno_t tty_ioctl(struct tty* tty, struct vfs_file* file, uintptr_t request, uin
         mutex_lock(&tty->lock);
         int len = ringbuf_len(&tty->read_buf);
         mutex_unlock(&tty->lock);
-        return write_int(arg, len);
+        return tty_write_int(arg, len);
     }
     case TIOCGNAME: {
         if (!file->absolute_path)
@@ -669,6 +669,10 @@ void tty_unregister(struct tty* tty) {
     if (tty->sys)
         sys_node_remove(tty->sys);
     tty->sys = nullptr;
+}
+
+errno_t tty_attach_file(struct tty* tty, struct vfs_file* file) {
+    return attach_file(tty, file);
 }
 
 static errno_t attach_borrowed(struct tty* tty, struct vfs_file* file) {

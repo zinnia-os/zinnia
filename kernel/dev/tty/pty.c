@@ -38,10 +38,6 @@ static struct pty* pty_of(struct tty* tty) {
     return containerof(tty, struct pty, tty);
 }
 
-static errno_t write_int(uintptr_t arg, int value) {
-    return usercopy_write((__user void*)arg, &value, sizeof(value)) ? 0 : EFAULT;
-}
-
 static errno_t read_int(uintptr_t arg, int* value) {
     return usercopy_read(value, (const __user void*)arg, sizeof(*value)) ? 0 : EFAULT;
 }
@@ -204,7 +200,7 @@ static errno_t master_ioctl(struct vfs_file* file, uintptr_t request, uintptr_t 
 
     switch ((uint32_t)request) {
     case TIOCGPTN:
-        return write_int(arg, pty->index);
+        return tty_write_int(arg, pty->index);
     case TIOCSPTLCK:
         status = read_int(arg, &value);
         if (!status) {
@@ -217,7 +213,7 @@ static errno_t master_ioctl(struct vfs_file* file, uintptr_t request, uintptr_t 
         mutex_lock(&pty->lock);
         value = !pty->unlocked;
         mutex_unlock(&pty->lock);
-        return write_int(arg, value);
+        return tty_write_int(arg, value);
     case TIOCPKT:
         status = read_int(arg, &value);
         if (!status) {
@@ -230,7 +226,7 @@ static errno_t master_ioctl(struct vfs_file* file, uintptr_t request, uintptr_t 
         mutex_lock(&pty->lock);
         value = pty->packet;
         mutex_unlock(&pty->lock);
-        return write_int(arg, value);
+        return tty_write_int(arg, value);
     case TIOCSIG:
         if (!sig_valid((int)arg))
             return EINVAL;
@@ -240,7 +236,7 @@ static errno_t master_ioctl(struct vfs_file* file, uintptr_t request, uintptr_t 
         mutex_lock(&pty->lock);
         value = ringbuf_len(&pty->master_buf);
         mutex_unlock(&pty->lock);
-        return write_int(arg, value);
+        return tty_write_int(arg, value);
     default:
         return tty_ioctl(&pty->tty, file, request, arg, out_result);
     }

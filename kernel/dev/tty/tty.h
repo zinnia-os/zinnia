@@ -55,12 +55,14 @@ errno_t tty_register(struct tty* tty, mode_t mode);
 errno_t tty_register_chardev(const char* name, struct chardev* dev, mode_t mode);
 errno_t tty_register_in(struct tty* tty, struct sys_node* subsystem, const char* name, mode_t mode);
 void tty_unregister(struct tty* tty);
+errno_t tty_attach_file(struct tty* tty, struct vfs_file* file);
 
 void tty_input(struct tty* tty, const char* buf, size_t len);
 void tty_hangup(struct tty* tty);
 void tty_set_winsize(struct tty* tty, const struct __winsize* winsize);
 void tty_signal_foreground(struct tty* tty, signal_t sig);
 bool tty_is_hung_up(struct tty* tty);
+errno_t tty_write_int(uintptr_t arg, int value);
 
 errno_t tty_ioctl(struct tty* tty, struct vfs_file* file, uintptr_t request, uintptr_t arg, uintptr_t* out_result);
 void tty_detach_session_locked(struct tty* tty);
