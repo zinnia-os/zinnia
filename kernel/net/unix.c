@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <fs/poll.h>
+#include <fs/vfs.h>
 #include <lib/assert.h>
 #include <lib/errno.h>
 #include <lib/initgraph.h>
 #include <lib/iovec.h>
 #include <lib/mutex.h>
+#include <lib/process.h>
+#include <lib/random.h>
 #include <lib/tailq.h>
 #include <lib/utils.h>
 #include <mem/alloc.h>
 #include <net/socket.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
+constexpr size_t SUN_PATH_OFFSET = offsetof(struct __sockaddr_un, sun_path);
 constexpr size_t UNIX_STREAM_CHUNK = 0x10000;
+constexpr size_t UNIX_AUTOBIND_TRIES = 64;
+constexpr size_t UNIX_AUTOBIND_DIGITS = 5;
 
 enum unix_state : uint8_t {
     UNIX_IDLE,
@@ -21,10 +28,16 @@ enum unix_state : uint8_t {
     UNIX_CLOSED,
 };
 
+struct unix_addr {
+    struct __sockaddr_un sun;
+    size_t len;
+};
+
 struct unix_record {
     tailq_link(struct unix_record) link;
     size_t len;
     size_t offset;
+    struct unix_addr from;
     uint8_t data[];
 };
 
@@ -37,6 +50,13 @@ struct unix_sock {
     mutex_t lock;
     struct socket* sock;
     enum unix_state state;
+
+    bool bound;
+    bool binding;
+    struct unix_addr addr;
+    struct vfs_node* node;
+    bool abstract;
+    tailq_link(struct unix_sock) abstract_link;
 
     struct socket* peer;
     bool peer_closed;
@@ -51,6 +71,9 @@ struct unix_sock {
 };
 
 constexpr size_t UNIX_RECORD_OVERHEAD = sizeof(struct unix_record);
+
+static mutex_t abstract_lock;
+static tailq_head(struct unix_sock) abstract_names = {nullptr, &abstract_names.tqh_first};
 
 static const struct socket_ops unix_ops;
 
@@ -101,6 +124,140 @@ static void wake_waiters(struct unix_waiter* w) {
         mem_free(w, sizeof(*w));
         w = next;
     }
+}
+
+static errno_t check_addr(const struct __sockaddr_storage* addr, size_t len) {
+    if (len < SUN_PATH_OFFSET || len > sizeof(struct __sockaddr_un))
+        return EINVAL;
+    if (addr->ss_family != AF_UNIX)
+        return EINVAL;
+    return 0;
+}
+
+static errno_t addr_path(const struct __sockaddr_un* sun, size_t len, char* out) {
+    // The path doesn't have to be NUL-terminated.
+    // The address length tells us where it ends.
+    const size_t n = strnlen(sun->sun_path, len - SUN_PATH_OFFSET);
+    if (!n)
+        return EINVAL;
+
+    memcpy(out, sun->sun_path, n);
+    out[n] = 0;
+    return 0;
+}
+
+static struct unix_sock* abstract_find(const char* name, size_t len, enum sock_type type) {
+    for (struct unix_sock* it = tailq_first(&abstract_names); it; it = tailq_next(it, abstract_link)) {
+        if (it->sock->type == type && it->addr.len - SUN_PATH_OFFSET == len &&
+            !memcmp(it->addr.sun.sun_path, name, len))
+            return it;
+    }
+    return nullptr;
+}
+
+static bool abstract_insert(struct unix_sock* us) {
+    const size_t len = us->addr.len - SUN_PATH_OFFSET;
+
+    mutex_lock(&abstract_lock);
+    const bool taken = abstract_find(us->addr.sun.sun_path, len, us->sock->type);
+    if (!taken) {
+        tailq_insert_tail(&abstract_names, us, abstract_link);
+        us->abstract = true;
+    }
+    mutex_unlock(&abstract_lock);
+
+    return !taken;
+}
+
+static errno_t resolve_path(struct socket* sock, const struct __sockaddr_un* sun, size_t len, struct socket** out) {
+    char path[sizeof(sun->sun_path) + 1];
+    errno_t status = addr_path(sun, len, path);
+    if (status)
+        return status;
+
+    struct process* proc = process_current();
+    struct vfs_path root, cwd, found;
+    process_root_cwd(proc, &root, &cwd);
+    status =
+        vfs_path_lookup(root, cwd, path, &proc->identity, VFS_LOOKUP_FOLLOW_SYMLINKS | VFS_LOOKUP_MUST_EXIST, &found);
+    vfs_path_drop(root);
+    vfs_path_drop(cwd);
+    if (status)
+        return status;
+
+    struct vfs_node* node = vfs_entry_get_inode(found.entry);
+    vfs_path_drop(found);
+    if (!node)
+        return ECONNREFUSED;
+
+    // Connecting needs write access to the socket file, same as on other systems.
+    struct socket* target = nullptr;
+    status = vfs_node_try_access(node, &proc->identity, W_OK, false);
+    if (status)
+        goto out;
+    if (node->type != VNODE_SOCKET) {
+        status = ECONNREFUSED;
+        goto out;
+    }
+
+    mutex_lock(&node->lock);
+    target = node->socket;
+    if (target)
+        socket_ref(target);
+    mutex_unlock(&node->lock);
+
+    // The file might still be there after its socket closed.
+    if (!target)
+        status = ECONNREFUSED;
+
+out:
+    vfs_node_unref(node);
+    *out = target;
+    return status;
+}
+
+static errno_t resolve_peer(
+    struct socket* sock,
+    const struct __sockaddr_storage* addr,
+    size_t len,
+    struct socket** out
+) {
+    errno_t status = check_addr(addr, len);
+    if (status)
+        return status;
+    // An empty address only makes sense for bind, which then picks a name for us.
+    if (len == SUN_PATH_OFFSET)
+        return EINVAL;
+
+    const struct __sockaddr_un* sun = (const struct __sockaddr_un*)addr;
+    struct socket* target = nullptr;
+    // A leading NUL byte means an abstract name.
+    // Those live in our own table instead of the filesystem.
+    if (sun->sun_path[0] == 0) {
+        mutex_lock(&abstract_lock);
+        struct unix_sock* found = abstract_find(sun->sun_path, len - SUN_PATH_OFFSET, sock->type);
+        if (found) {
+            target = found->sock;
+            socket_ref(target);
+        }
+        mutex_unlock(&abstract_lock);
+
+        if (!target)
+            return ECONNREFUSED;
+    } else {
+        status = resolve_path(sock, sun, len, &target);
+        if (status)
+            return status;
+    }
+
+    // A socket can only talk to sockets of its own type.
+    if (target->type != sock->type) {
+        socket_unref(target);
+        return EPROTOTYPE;
+    }
+
+    *out = target;
+    return 0;
 }
 
 static errno_t unix_new(enum sock_type type, int protocol, struct socket** out) {
@@ -182,7 +339,155 @@ static errno_t unix_create_pair(enum sock_type type, int protocol, struct socket
     return 0;
 }
 
-static errno_t get_target(struct socket* sock, struct socket_msg* msg, struct socket** out) {
+static errno_t bind_path(struct socket* sock, const struct __sockaddr_un* sun, size_t len, struct vfs_node** out) {
+    struct unix_sock* us = unix_of(sock);
+    char path[sizeof(sun->sun_path) + 1];
+    errno_t status = addr_path(sun, len, path);
+    if (status)
+        return status;
+
+    struct process* proc = process_current();
+    struct vfs_path root, cwd;
+    process_root_cwd(proc, &root, &cwd);
+
+    mutex_lock(&proc->lock);
+    const mode_t umask = proc->umask;
+    mutex_unlock(&proc->lock);
+
+    struct vfs_mknod_target target = {.type = VNODE_SOCKET};
+    struct vfs_node* node;
+    status = vfs_mknod(root, cwd, path, 0777 & ~umask, &target, &proc->identity, &node);
+    vfs_path_drop(root);
+    vfs_path_drop(cwd);
+    // A file that's already there means the address is taken, even if it's an old socket.
+    if (status)
+        return status == EEXIST ? EADDRINUSE : status;
+
+    // Connecting finds the socket through the inode.
+    mutex_lock(&node->lock);
+    node->socket = sock;
+    mutex_unlock(&node->lock);
+
+    const size_t path_len = strlen(path);
+    us->addr.sun.sun_family = AF_UNIX;
+    memcpy(us->addr.sun.sun_path, path, path_len + 1);
+    us->addr.len = SUN_PATH_OFFSET + path_len + 1;
+    *out = node;
+    return 0;
+}
+
+static errno_t bind_abstract(struct unix_sock* us, const struct __sockaddr_un* sun, size_t len) {
+    us->addr.sun.sun_family = AF_UNIX;
+    memcpy(us->addr.sun.sun_path, sun->sun_path, len - SUN_PATH_OFFSET);
+    us->addr.len = len;
+    return abstract_insert(us) ? 0 : EADDRINUSE;
+}
+
+static errno_t bind_auto(struct unix_sock* us) {
+    // Like on Linux, autobind picks a random five-digit hex name in the abstract namespace.
+    static const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < UNIX_AUTOBIND_TRIES; i++) {
+        uint32_t value;
+        random_fill(&value, sizeof(value));
+
+        us->addr.sun.sun_family = AF_UNIX;
+        us->addr.sun.sun_path[0] = 0;
+        for (size_t d = 0; d < UNIX_AUTOBIND_DIGITS; d++)
+            us->addr.sun.sun_path[UNIX_AUTOBIND_DIGITS - d] = digits[(value >> (d * 4)) & 0xf];
+        us->addr.len = SUN_PATH_OFFSET + 1 + UNIX_AUTOBIND_DIGITS;
+        if (abstract_insert(us))
+            return 0;
+    }
+    return EADDRINUSE;
+}
+
+static errno_t unix_bind(struct socket* sock, const struct __sockaddr_storage* addr, size_t len) {
+    struct unix_sock* us = unix_of(sock);
+    errno_t status = check_addr(addr, len);
+    if (status)
+        return status;
+
+    // The actual bind happens without our lock held.
+    // The binding flag keeps a second bind from racing with it.
+    mutex_lock(&us->lock);
+    if (us->bound || us->binding || us->state == UNIX_CLOSED)
+        status = EINVAL;
+    else
+        us->binding = true;
+    mutex_unlock(&us->lock);
+
+    if (status)
+        return status;
+
+    const struct __sockaddr_un* sun = (const struct __sockaddr_un*)addr;
+    struct vfs_node* node = nullptr;
+    if (len == SUN_PATH_OFFSET)
+        status = bind_auto(us);
+    else if (sun->sun_path[0] == 0)
+        status = bind_abstract(us, sun, len);
+    else
+        status = bind_path(sock, sun, len, &node);
+
+    mutex_lock(&us->lock);
+    us->binding = false;
+    if (!status) {
+        us->bound = true;
+        us->node = node;
+    }
+    mutex_unlock(&us->lock);
+
+    return status;
+}
+
+static errno_t unix_connect(struct socket* sock, const struct __sockaddr_storage* addr, size_t len, bool nonblock) {
+    struct unix_sock* us = unix_of(sock);
+    struct socket* target;
+    errno_t status = resolve_peer(sock, addr, len, &target);
+    if (status)
+        return status;
+
+    if (connection_oriented(sock)) {
+        // TODO: Connect stream and seqpacket sockets through a listening socket.
+        socket_unref(target);
+        return EOPNOTSUPP;
+    }
+
+    // Connecting a datagram socket just sets its default destination.
+    // It can be changed or cleared again at any time.
+    mutex_lock(&us->lock);
+    struct socket* old = us->peer;
+    us->peer = target;
+    mutex_unlock(&us->lock);
+
+    if (old)
+        socket_unref(old);
+    poll_event_notify(&us->write_event);
+    return 0;
+}
+
+static errno_t unix_disconnect(struct socket* sock) {
+    struct unix_sock* us = unix_of(sock);
+    if (connection_oriented(sock))
+        return EOPNOTSUPP;
+
+    mutex_lock(&us->lock);
+    struct socket* old = us->peer;
+    us->peer = nullptr;
+    mutex_unlock(&us->lock);
+
+    if (old)
+        socket_unref(old);
+    return 0;
+}
+
+static void set_name(struct socket_msg* msg, const struct unix_addr* from) {
+    if (!msg->name)
+        return;
+    memcpy(msg->name, &from->sun, MIN(from->len, sizeof(*msg->name)));
+    msg->name_len = from->len;
+}
+
+static errno_t get_target(struct socket* sock, struct socket_msg* msg, struct socket** out, struct unix_addr* from) {
     struct unix_sock* us = unix_of(sock);
     const bool named = msg->name && msg->name_len;
 
@@ -190,6 +495,13 @@ static errno_t get_target(struct socket* sock, struct socket_msg* msg, struct so
     struct socket* target = nullptr;
 
     mutex_lock(&us->lock);
+    // The receiver gets our bound address as the sender.
+    // Unbound sockets stay anonymous.
+    if (us->bound)
+        *from = us->addr;
+    else
+        from->len = 0;
+
     if (connection_oriented(sock)) {
         if (sock->type == SOCK_STREAM && named)
             status = us->state == UNIX_CONNECTED ? EISCONN : EOPNOTSUPP;
@@ -201,10 +513,7 @@ static errno_t get_target(struct socket* sock, struct socket_msg* msg, struct so
             target = us->peer;
     } else if (us->shutdown & SHUT_WR) {
         status = EPIPE;
-    } else if (named) {
-        // TODO: Resolve the destination address once sockets can be bound.
-        status = EOPNOTSUPP;
-    } else {
+    } else if (!named) {
         target = us->peer;
         if (!target)
             status = ENOTCONN;
@@ -213,6 +522,8 @@ static errno_t get_target(struct socket* sock, struct socket_msg* msg, struct so
         socket_ref(target);
     mutex_unlock(&us->lock);
 
+    if (!status && !target)
+        status = resolve_peer(sock, msg->name, msg->name_len, &target);
     *out = target;
     return status;
 }
@@ -228,7 +539,7 @@ static errno_t check_receiver(struct socket* sock, struct unix_sock* them) {
     return 0;
 }
 
-static errno_t enqueue(struct unix_sock* them, struct socket_msg* msg, size_t len) {
+static errno_t enqueue(struct unix_sock* them, struct socket_msg* msg, size_t len, const struct unix_addr* from) {
     struct unix_record* rec = mem_alloc(sizeof(*rec) + len, ALLOC_NOZERO);
     if (!rec)
         return ENOBUFS;
@@ -244,6 +555,7 @@ static errno_t enqueue(struct unix_sock* them, struct socket_msg* msg, size_t le
 
     rec->len = len;
     rec->offset = 0;
+    rec->from = *from;
 
     tailq_insert_tail(&them->records, rec, link);
     // Count the record header too, or lots of tiny records would never fill up the buffer.
@@ -252,7 +564,13 @@ static errno_t enqueue(struct unix_sock* them, struct socket_msg* msg, size_t le
     return 0;
 }
 
-static errno_t send_stream(struct socket* sock, struct socket* target, struct socket_msg* msg, size_t* out_sent) {
+static errno_t send_stream(
+    struct socket* sock,
+    struct socket* target,
+    struct socket_msg* msg,
+    const struct unix_addr* from,
+    size_t* out_sent
+) {
     struct unix_sock* us = unix_of(sock);
     struct unix_sock* them = unix_of(target);
     const size_t total = iovec_iter_len(msg->iter);
@@ -276,7 +594,7 @@ static errno_t send_stream(struct socket* sock, struct socket* target, struct so
             const size_t space = limit > them->queued ? limit - them->queued : 0;
             if (space > UNIX_RECORD_OVERHEAD) {
                 const size_t chunk = MIN(total - sent, MIN(space - UNIX_RECORD_OVERHEAD, UNIX_STREAM_CHUNK));
-                status = enqueue(them, msg, chunk);
+                status = enqueue(them, msg, chunk, from);
                 if (!status) {
                     sent += chunk;
                     queued = true;
@@ -307,7 +625,13 @@ static errno_t send_stream(struct socket* sock, struct socket* target, struct so
     return sent ? 0 : status;
 }
 
-static errno_t send_record(struct socket* sock, struct socket* target, struct socket_msg* msg, size_t* out_sent) {
+static errno_t send_record(
+    struct socket* sock,
+    struct socket* target,
+    struct socket_msg* msg,
+    const struct unix_addr* from,
+    size_t* out_sent
+) {
     struct unix_sock* us = unix_of(sock);
     struct unix_sock* them = unix_of(target);
     const size_t len = iovec_iter_len(msg->iter);
@@ -331,7 +655,7 @@ static errno_t send_record(struct socket* sock, struct socket* target, struct so
             if (len > limit - UNIX_RECORD_OVERHEAD) {
                 status = EMSGSIZE;
             } else if (them->queued + record_charge(len) <= limit) {
-                status = enqueue(them, msg, len);
+                status = enqueue(them, msg, len, from);
                 queued = !status;
             } else if (!nonblock && !add_waiter(them, sock)) {
                 status = ENOBUFS;
@@ -363,12 +687,13 @@ static errno_t unix_sendmsg(struct socket* sock, struct socket_msg* msg, size_t*
 
     // TODO: Pass SCM_RIGHTS and SCM_CREDENTIALS control messages.
     struct socket* target = nullptr;
-    errno_t status = get_target(sock, msg, &target);
+    struct unix_addr from;
+    errno_t status = get_target(sock, msg, &target, &from);
     if (!status) {
         if (sock->type == SOCK_STREAM)
-            status = send_stream(sock, target, msg, out_sent);
+            status = send_stream(sock, target, msg, &from, out_sent);
         else
-            status = send_record(sock, target, msg, out_sent);
+            status = send_record(sock, target, msg, &from, out_sent);
     }
 
     if (target)
@@ -407,6 +732,7 @@ static errno_t recv_stream(struct socket* sock, struct socket_msg* msg, size_t* 
     uint64_t storage;
     const uint64_t* deadline = socket_deadline(sock, false, &storage);
 
+    struct unix_addr from = {};
     struct unix_waiter* waiters = nullptr;
     size_t copied = 0;
 
@@ -446,6 +772,9 @@ static errno_t recv_stream(struct socket* sock, struct socket_msg* msg, size_t* 
             continue;
         }
 
+        if (!copied)
+            from = rec->from;
+
         size_t done = 0;
         status = iovec_iter_copy_to(msg->iter, rec->data + off, MIN(rec->len - off, want - copied), &done);
         if (status && !copied && !done && !peek)
@@ -467,9 +796,12 @@ static errno_t recv_stream(struct socket* sock, struct socket_msg* msg, size_t* 
     poll_table_fini(&table);
     wake_waiters(waiters);
 
-    if (!status)
-        *out_received = copied;
-    return status;
+    if (status)
+        return status;
+
+    set_name(msg, &from);
+    *out_received = copied;
+    return 0;
 }
 
 static errno_t recv_record(struct socket* sock, struct socket_msg* msg, size_t* out_received) {
@@ -513,6 +845,7 @@ static errno_t recv_record(struct socket* sock, struct socket_msg* msg, size_t* 
         len = rec->len;
         status = iovec_iter_copy_to(msg->iter, rec->data, MIN(len, want), &copied);
         if (!status) {
+            set_name(msg, &rec->from);
             if (len > want)
                 msg->out_flags |= MSG_TRUNC;
             if (!peek) {
@@ -539,7 +872,7 @@ static errno_t unix_recvmsg(struct socket* sock, struct socket_msg* msg, size_t*
     if (msg->flags & MSG_OOB)
         return EOPNOTSUPP;
 
-    // TODO: Deliver the sender address and SCM_RIGHTS and SCM_CREDENTIALS control messages.
+    // TODO: Deliver SCM_RIGHTS and SCM_CREDENTIALS control messages.
     msg->control_len = 0;
     if (sock->type == SOCK_STREAM)
         return recv_stream(sock, msg, out_received);
@@ -600,9 +933,18 @@ static errno_t unix_shutdown(struct socket* sock, enum shutdown_flags how) {
 }
 
 static errno_t unix_getsockname(struct socket* sock, struct __sockaddr_storage* out, size_t* out_len) {
-    // TODO: Report the bound address once sockets can be bound.
-    out->ss_family = AF_UNIX;
-    *out_len = sizeof(__sa_family_t);
+    struct unix_sock* us = unix_of(sock);
+
+    mutex_lock(&us->lock);
+    if (us->bound) {
+        memcpy(out, &us->addr.sun, us->addr.len);
+        *out_len = us->addr.len;
+    } else {
+        out->ss_family = AF_UNIX;
+        *out_len = sizeof(__sa_family_t);
+    }
+    mutex_unlock(&us->lock);
+
     return 0;
 }
 
@@ -712,11 +1054,30 @@ static void unix_close(struct socket* sock) {
     us->state = UNIX_CLOSED;
     struct socket* peer = us->peer;
     us->peer = nullptr;
+    struct vfs_node* node = us->node;
+    us->node = nullptr;
+    const bool abstract = us->abstract;
+    us->abstract = false;
     struct unix_record* records = tailq_first(&us->records);
     tailq_init(&us->records);
     us->queued = 0;
     struct unix_waiter* waiters = detach_waiters(us);
     mutex_unlock(&us->lock);
+
+    // The socket file stays around after close, like on other systems.
+    // It just doesn't lead anywhere anymore.
+    if (node) {
+        mutex_lock(&node->lock);
+        if (node->socket == sock)
+            node->socket = nullptr;
+        mutex_unlock(&node->lock);
+        vfs_node_unref(node);
+    }
+    if (abstract) {
+        mutex_lock(&abstract_lock);
+        tailq_remove(&abstract_names, us, abstract_link);
+        mutex_unlock(&abstract_lock);
+    }
 
     while (records) {
         struct unix_record* next = tailq_next(records, link);
@@ -748,8 +1109,11 @@ static void unix_destroy(struct socket* sock) {
     mem_free(unix_of(sock), sizeof(struct unix_sock));
 }
 
-// TODO: Add bind, listen, accept, connect, disconnect and the SO_PASSCRED and SO_PEERCRED options.
+// TODO: Add listen, accept and the SO_PASSCRED and SO_PEERCRED options.
 static const struct socket_ops unix_ops = {
+    .bind = unix_bind,
+    .connect = unix_connect,
+    .disconnect = unix_disconnect,
     .sendmsg = unix_sendmsg,
     .recvmsg = unix_recvmsg,
     .shutdown = unix_shutdown,
