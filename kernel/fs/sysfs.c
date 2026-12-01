@@ -215,7 +215,7 @@ static errno_t attr_read(struct vfs_file* file, iovec_iter_t* out, uint64_t offs
 
     if (node_dead(node))
         return ENXIO;
-    if (!attr->ops->get)
+    if (!attr->get)
         return EPERM;
 
     const size_t size = attr_size(attr);
@@ -253,7 +253,7 @@ static errno_t attr_read(struct vfs_file* file, iovec_iter_t* out, uint64_t offs
         return ENOMEM;
 
     size_t produced = buffer_size;
-    errno_t status = attr->ops->get(node, first, count, buffer, &produced);
+    errno_t status = attr->get(node, first, count, buffer, &produced);
     if (status)
         goto out;
 
@@ -285,7 +285,7 @@ static errno_t attr_write(struct vfs_file* file, iovec_iter_t* in, uint64_t offs
 
     if (node_dead(node))
         return ENXIO;
-    if (!attr->ops->set)
+    if (!attr->set)
         return EPERM;
 
     const size_t element_size = type_width(attr->type);
@@ -330,7 +330,7 @@ static errno_t attr_write(struct vfs_file* file, iovec_iter_t* in, uint64_t offs
     if (attr->type == SYS_BOOL)
         normalize_bools(buffer, length);
 
-    status = attr->ops->set(node, first, count, buffer, length);
+    status = attr->set(node, first, count, buffer, length);
     if (!status)
         *out_written = length;
 
@@ -378,7 +378,7 @@ static const struct vfs_node_ops sys_attr_vnode_ops = {
 
 // Attributes backed by a kernel variable
 
-static errno_t var_get(struct sys_node* node, uint64_t first, size_t count, void* buffer, size_t* out_len) {
+errno_t sys_var_get(struct sys_node* node, uint64_t first, size_t count, void* buffer, size_t* out_len) {
     const struct sys_attr* attr = node->attr;
     const struct sys_var* var = attr->arg;
 
@@ -416,7 +416,7 @@ static errno_t var_get(struct sys_node* node, uint64_t first, size_t count, void
     return 0;
 }
 
-static errno_t var_set(struct sys_node* node, uint64_t first, size_t count, const void* buffer, size_t length) {
+errno_t sys_var_set(struct sys_node* node, uint64_t first, size_t count, const void* buffer, size_t length) {
     const struct sys_attr* attr = node->attr;
     const struct sys_var* var = attr->arg;
     const size_t element_size = type_width(attr->type);
@@ -455,15 +455,6 @@ static errno_t var_set(struct sys_node* node, uint64_t first, size_t count, cons
 
     return 0;
 }
-
-const struct sys_attr_ops sys_var_ops = {
-    .get = var_get,
-    .set = var_set,
-};
-
-const struct sys_attr_ops sys_var_ro_ops = {
-    .get = var_get,
-};
 
 // Device files
 
@@ -720,13 +711,8 @@ static errno_t dir_create_locked(
     return finish_create(status, node, out);
 }
 
-static errno_t attr_create_locked(
-    struct sys_node* parent,
-    const struct sys_attr* attr,
-    void* priv,
-    struct sys_node** out
-) {
-    if (!attr->ops || attr->count == 0)
+static errno_t attr_create_locked(struct sys_node* parent, const struct sys_attr* attr, void* priv) {
+    if (attr->count == 0)
         return EINVAL;
 
     struct sys_node* node = node_alloc(SYS_KIND_ATTR, priv);
@@ -735,11 +721,18 @@ static errno_t attr_create_locked(
     node->attr = attr;
 
     // Attributes without a setter are never writable.
-    const mode_t mode = attr->ops->set ? attr->mode : attr->mode & ~0222;
+    const mode_t mode = attr->set ? attr->mode : attr->mode & ~0222;
 
     errno_t status =
         node_attach(parent, attr->name, node, VNODE_CHARDEV, &sys_attr_vnode_ops, mode, 0, attr_size(attr));
-    return finish_create(status, node, out);
+    return finish_create(status, node, nullptr);
+}
+
+static errno_t attrs_create_locked(struct sys_node* parent, const struct sys_attr* attrs, size_t count, void* priv) {
+    errno_t status = 0;
+    for (size_t i = 0; i < count && !status; i++)
+        status = attr_create_locked(parent, &attrs[i], priv);
+    return status;
 }
 
 static errno_t devfile_create_locked(struct sys_node* parent, const char* name, const struct sys_devfile* file) {
@@ -822,21 +815,17 @@ errno_t sys_dir_create(struct sys_node* parent, const char* name, mode_t mode, v
     return status;
 }
 
-errno_t sys_attr_create(struct sys_node* parent, const struct sys_attr* attr, void* priv, struct sys_node** out) {
+errno_t sys_attr_create(struct sys_node* parent, const struct sys_attr* attr, void* priv) {
     mutex_lock(&sys_lock);
-    errno_t status = attr_create_locked(parent, attr, priv, out);
+    errno_t status = attr_create_locked(parent, attr, priv);
     mutex_unlock(&sys_lock);
     return status;
 }
 
 errno_t sys_attrs_create(struct sys_node* parent, const struct sys_attr* attrs, size_t count, void* priv) {
-    errno_t status = 0;
-
     mutex_lock(&sys_lock);
-    for (size_t i = 0; i < count && !status; i++)
-        status = attr_create_locked(parent, &attrs[i], priv, nullptr);
+    errno_t status = attrs_create_locked(parent, attrs, count, priv);
     mutex_unlock(&sys_lock);
-
     return status;
 }
 
@@ -914,8 +903,8 @@ errno_t sys_device_create(
     if (file)
         status = devfile_create_locked(node, "dev", file);
 
-    for (size_t i = 0; i < count && !status; i++)
-        status = attr_create_locked(node, &attrs[i], priv, nullptr);
+    if (!status)
+        status = attrs_create_locked(node, attrs, count, priv);
 
     // Tell userspace about the device only once it's complete.
     if (status) {

@@ -17,6 +17,7 @@
 #include <mem/page.h>
 #include <mem/pmap.h>
 #include <mem/vma.h>
+#include <stdcountof.h>
 #include <string.h>
 
 static struct spinlock access_lock = {};
@@ -325,41 +326,29 @@ static errno_t bar_size_get(struct sys_node* attr, uint64_t index, size_t count,
 }
 
 static errno_t vendor_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
-    const struct pci_device* dev = sys_node_priv(attr);
-    memcpy(buf, &dev->id.vendor_id, sizeof(uint16_t));
-    return 0;
+    return sys_put_u16(buf, ((const struct pci_device*)sys_node_priv(attr))->id.vendor_id);
 }
 
 static errno_t device_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
-    const struct pci_device* dev = sys_node_priv(attr);
-    memcpy(buf, &dev->id.device_id, sizeof(uint16_t));
-    return 0;
+    return sys_put_u16(buf, ((const struct pci_device*)sys_node_priv(attr))->id.device_id);
 }
 
 static errno_t class_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
     const struct pci_device* dev = sys_node_priv(attr);
-    const uint32_t value = (uint32_t)dev->class.class << 16 | (uint32_t)dev->class.subclass << 8 | dev->class.prog_if;
-    memcpy(buf, &value, sizeof(value));
-    return 0;
+    return sys_put_u32(buf, (uint32_t)dev->class.class << 16 | (uint32_t)dev->class.subclass << 8 | dev->class.prog_if);
 }
 
-static const struct sys_attr_ops config_ops = {.get = config_get, .set = config_set};
-static const struct sys_attr_ops config_header_ops = {.get = config_get};
-static const struct sys_attr_ops bar_size_ops = {.get = bar_size_get};
-static const struct sys_attr_ops vendor_ops = {.get = vendor_get};
-static const struct sys_attr_ops device_ops = {.get = device_get};
-static const struct sys_attr_ops class_ops = {.get = class_get};
-
 static const struct sys_attr pci_attrs[] = {
-    SYS_ATTR("vendor", uint16_t, 0444, &vendor_ops),
-    SYS_ATTR("device", uint16_t, 0444, &device_ops),
-    SYS_ATTR("class", uint32_t, 0444, &class_ops),
-    SYS_ATTR_ARRAY("config_header", uint8_t, 64, 0444, &config_header_ops),
-    SYS_ATTR_ARRAY("bar_size", uint64_t, PCI_NUM_BARS, 0444, &bar_size_ops),
+    SYS_ATTR("vendor", uint16_t, 0444, vendor_get),
+    SYS_ATTR("device", uint16_t, 0444, device_get),
+    SYS_ATTR("class", uint32_t, 0444, class_get),
+    SYS_ATTR_ARRAY("config_header", uint8_t, 64, 0444, config_get),
+    SYS_ATTR_ARRAY("bar_size", uint64_t, PCI_NUM_BARS, 0444, bar_size_get),
 };
 
-static const struct sys_attr pci_config_attr = SYS_ATTR_ARRAY("config", uint8_t, 256, 0600, &config_ops);
-static const struct sys_attr pci_config_ext_attr = SYS_ATTR_ARRAY("config", uint8_t, 4096, 0600, &config_ops);
+static const struct sys_attr pci_config_attr = SYS_ATTR_ARRAY_RW("config", uint8_t, 256, 0600, config_get, config_set);
+static const struct sys_attr pci_config_ext_attr =
+    SYS_ATTR_ARRAY_RW("config", uint8_t, 4096, 0600, config_get, config_set);
 
 static void pci_size_bars(struct pci_device* dev) {
     const uint8_t layout = dev->header_type & PCI_HEADER_TYPE_MASK;
@@ -384,7 +373,7 @@ static void pci_sys_add(struct pci_device* dev) {
     errno_t status = sys_device_create(pci_sys, name, nullptr, pci_attrs, countof(pci_attrs), dev, &dev->sys);
     if (!status) {
         const bool ext = dev->access->priority >= PCI_ACCESS_PRIO_ECAM;
-        status = sys_attr_create(dev->sys, ext ? &pci_config_ext_attr : &pci_config_attr, dev, nullptr);
+        status = sys_attr_create(dev->sys, ext ? &pci_config_ext_attr : &pci_config_attr, dev);
     }
     if (status)
         pci_log_warn(dev, "Unable to create sysfs node (%i)\n", status);

@@ -30,17 +30,13 @@ enum sys_attr_type : uint8_t {
     SYS_STRING = SYSFS_STRING,
 };
 
-struct sys_attr_ops {
-    errno_t (*get)(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len);
-    errno_t (*set)(struct sys_node* attr, uint64_t index, size_t count, const void* buf, size_t len);
-};
-
 struct sys_attr {
     const char* name;
     enum sys_attr_type type;
     mode_t mode;
     uint64_t count;
-    const struct sys_attr_ops* ops;
+    errno_t (*get)(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len);
+    errno_t (*set)(struct sys_node* attr, uint64_t index, size_t count, const void* buf, size_t len);
     const void* arg;
 };
 
@@ -62,8 +58,10 @@ struct sys_devfile {
     };
 };
 
-extern const struct sys_attr_ops sys_var_ops;
-extern const struct sys_attr_ops sys_var_ro_ops;
+// Reads an attribute declared with `SYS_ATTR_VAR` straight from its variable.
+errno_t sys_var_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len);
+// Writes an attribute declared with `SYS_ATTR_VAR` straight into its variable.
+errno_t sys_var_set(struct sys_node* attr, uint64_t index, size_t count, const void* buf, size_t len);
 
 #define SYS_ATTR_VAR(attr_name, attr_type, attr_mode, attr_count, var_ptr, var_validate) \
     { \
@@ -71,14 +69,15 @@ extern const struct sys_attr_ops sys_var_ro_ops;
         .type = (attr_type), \
         .mode = (attr_mode), \
         .count = (attr_count), \
-        .ops = ((attr_mode) & 0222) ? &sys_var_ops : &sys_var_ro_ops, \
+        .get = sys_var_get, \
+        .set = ((attr_mode) & 0222) ? sys_var_set : nullptr, \
         .arg = &(const struct sys_var){.ptr = (void*)(var_ptr), .validate = (var_validate)}, \
     }
 
 errno_t sys_subsystem_create(const char* name, struct sys_node** out);
 struct sys_node* sys_kernel_node();
 errno_t sys_dir_create(struct sys_node* parent, const char* name, mode_t mode, void* priv, struct sys_node** out);
-errno_t sys_attr_create(struct sys_node* parent, const struct sys_attr* attr, void* priv, struct sys_node** out);
+errno_t sys_attr_create(struct sys_node* parent, const struct sys_attr* attr, void* priv);
 errno_t sys_attrs_create(struct sys_node* parent, const struct sys_attr* attrs, size_t count, void* priv);
 errno_t sys_devfile_create(struct sys_node* parent, const char* name, const struct sys_devfile* file);
 errno_t sys_link_create(struct sys_node* parent, const char* name, struct sys_node* target, struct sys_node** out);
@@ -120,25 +119,29 @@ const struct sys_attr* sys_node_attr(struct sys_node* node);
         bool: SYS_BOOL \
     )
 
-#define SYS_ATTR(attr_name, ctype, attr_mode, attr_ops, ...) \
-    SYS_ATTR_ARRAY(attr_name, ctype, 1, attr_mode, attr_ops __VA_OPT__(, ) __VA_ARGS__)
+#define SYS_ATTR(attr_name, ctype, attr_mode, attr_get, ...) \
+    SYS_ATTR_ARRAY(attr_name, ctype, 1, attr_mode, attr_get __VA_OPT__(, ) __VA_ARGS__)
 
-#define SYS_ATTR_ARRAY(attr_name, ctype, attr_count, attr_mode, attr_ops, ...) \
+#define SYS_ATTR_ARRAY(attr_name, ctype, attr_count, attr_mode, attr_get, ...) \
+    SYS_ATTR_ARRAY_RW(attr_name, ctype, attr_count, attr_mode, attr_get, nullptr __VA_OPT__(, ) __VA_ARGS__)
+
+#define SYS_ATTR_ARRAY_RW(attr_name, ctype, attr_count, attr_mode, attr_get, attr_set, ...) \
     { \
         .name = (attr_name), \
         .type = SYS_ATTR_TYPE(ctype), \
         .mode = (attr_mode), \
         .count = (attr_count), \
-        .ops = (attr_ops)__VA_OPT__(, .arg = SYS_ATTR_ARG(__VA_ARGS__)), \
+        .get = (attr_get), \
+        .set = (attr_set)__VA_OPT__(, .arg = SYS_ATTR_ARG(__VA_ARGS__)), \
     }
 
-#define SYS_ATTR_STRING(attr_name, max_len, attr_mode, attr_ops, ...) \
+#define SYS_ATTR_STRING(attr_name, max_len, attr_mode, attr_get, ...) \
     { \
         .name = (attr_name), \
         .type = SYS_STRING, \
         .mode = (attr_mode), \
         .count = (max_len), \
-        .ops = (attr_ops)__VA_OPT__(, .arg = SYS_ATTR_ARG(__VA_ARGS__)), \
+        .get = (attr_get)__VA_OPT__(, .arg = SYS_ATTR_ARG(__VA_ARGS__)), \
     }
 
 // Returns the `arg` of the attribute behind `attr` as an integer.
@@ -165,6 +168,7 @@ static inline errno_t sys_put_string(void* buf, size_t* len, const char* value) 
     }
 
 SYS_PUT_FN(u8, uint8_t)
+SYS_PUT_FN(u16, uint16_t)
 SYS_PUT_FN(u32, uint32_t)
 SYS_PUT_FN(u64, uint64_t)
 SYS_PUT_FN(i8, int8_t)

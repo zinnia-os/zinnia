@@ -223,15 +223,6 @@ static errno_t attr_set(struct sys_node* node, uint64_t index, size_t count, con
     return tunable_set(tunable, value);
 }
 
-static const struct sys_attr_ops tunable_attr_ops = {
-    .get = attr_get,
-    .set = attr_set,
-};
-
-static const struct sys_attr_ops tunable_attr_ro_ops = {
-    .get = attr_get,
-};
-
 [[__init]]
 static void tunable_sysfs_init(struct boot_info* info) {
     for (const struct tunable** it = __ld_tunables_start; it < __ld_tunables_end; it++) {
@@ -263,10 +254,11 @@ static void tunable_sysfs_init(struct boot_info* info) {
             .type = attr_types[tunable->type],
             .mode = read_only ? 0444 : 0644,
             .count = 1,
-            .ops = read_only ? &tunable_attr_ro_ops : &tunable_attr_ops,
+            .get = attr_get,
+            .set = read_only ? nullptr : attr_set,
         };
 
-        errno_t status = sys_attr_create(sys_kernel_node(), attr, (void*)tunable, nullptr);
+        errno_t status = sys_attr_create(sys_kernel_node(), attr, (void*)tunable);
         if (status) {
             log_warn("Unable to publish \"%s\" in /sys/kernel (%i)\n", tunable->name, status);
             mem_free(attr, sizeof(*attr));

@@ -136,7 +136,7 @@ static const struct sys_attr cmdline_attr =
 
 [[__init]]
 static void cmdline_sysfs_init(struct boot_info* info) {
-    errno_t status = sys_attr_create(sys_kernel_node(), &cmdline_attr, nullptr, nullptr);
+    errno_t status = sys_attr_create(sys_kernel_node(), &cmdline_attr, nullptr);
     if (status)
         log_warn("cmdline: Unable to create /sys/kernel/cmdline (%i)\n", status);
 }

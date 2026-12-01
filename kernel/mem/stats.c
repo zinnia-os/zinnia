@@ -31,16 +31,11 @@ static errno_t available_get(struct sys_node* attr, uint64_t index, size_t count
     return write_sys_info(buf, mem_phys_free_pages() + vmo_cached_pages());
 }
 
-static const struct sys_attr_ops total_ops = {.get = total_get};
-static const struct sys_attr_ops free_ops = {.get = free_get};
-static const struct sys_attr_ops cached_ops = {.get = cached_get};
-static const struct sys_attr_ops available_ops = {.get = available_get};
-
 static const struct sys_attr mem_attrs[] = {
-    SYS_ATTR("total", uint64_t, 0444, &total_ops),
-    SYS_ATTR("free", uint64_t, 0444, &free_ops),
-    SYS_ATTR("cached", uint64_t, 0444, &cached_ops),
-    SYS_ATTR("available", uint64_t, 0444, &available_ops),
+    SYS_ATTR("total", uint64_t, 0444, total_get),
+    SYS_ATTR("free", uint64_t, 0444, free_get),
+    SYS_ATTR("cached", uint64_t, 0444, cached_get),
+    SYS_ATTR("available", uint64_t, 0444, available_get),
 };
 
 [[__init]]

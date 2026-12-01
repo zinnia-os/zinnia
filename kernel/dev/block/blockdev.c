@@ -14,6 +14,8 @@
 #include <mem/page.h>
 #include <mem/usercopy.h>
 #include <mem/vma.h>
+#include <stdcountof.h>
+#include <stddef.h>
 #include <string.h>
 #include <zinnia/block.h>
 
@@ -303,47 +305,46 @@ static tailq_head(struct disk) disks;
 static mutex_t disks_lock;
 static struct sys_node* block_sys;
 
-static errno_t entry_get_size(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
-    const struct block_entry* entry = sys_node_priv(attr);
-    const uint64_t size = entry->dev->lba_count * entry->dev->lba_size;
-    memcpy(buf, &size, sizeof(size));
-    return 0;
+static errno_t entry_size_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const struct blockdev* dev = ((const struct block_entry*)sys_node_priv(attr))->dev;
+    return sys_put_u64(buf, dev->lba_count * dev->lba_size);
 }
 
-static errno_t entry_get_lba_size(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
-    const struct block_entry* entry = sys_node_priv(attr);
-    const uint64_t size = entry->dev->lba_size;
-    memcpy(buf, &size, sizeof(size));
-    return 0;
+static errno_t entry_lba_size_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    return sys_put_u64(buf, ((const struct block_entry*)sys_node_priv(attr))->dev->lba_size);
 }
 
-static errno_t entry_get_type_guid(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
-    const struct block_entry* entry = sys_node_priv(attr);
-    memcpy(buf, (const uint8_t*)&entry->type_guid + index, count);
+// The arg is the offset of the GUID inside the entry.
+static errno_t entry_guid_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const uint8_t* entry = sys_node_priv(attr);
+    memcpy(buf, entry + sys_node_arg(attr) + index, count);
     return 0;
 }
-
-static errno_t entry_get_unique_guid(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
-    const struct block_entry* entry = sys_node_priv(attr);
-    memcpy(buf, (const uint8_t*)&entry->unique_guid + index, count);
-    return 0;
-}
-
-static const struct sys_attr_ops size_ops = {.get = entry_get_size};
-static const struct sys_attr_ops lba_size_ops = {.get = entry_get_lba_size};
-static const struct sys_attr_ops type_guid_ops = {.get = entry_get_type_guid};
-static const struct sys_attr_ops unique_guid_ops = {.get = entry_get_unique_guid};
 
 static const struct sys_attr disk_attrs[] = {
-    SYS_ATTR("size", uint64_t, 0444, &size_ops),
-    SYS_ATTR("lba_size", uint64_t, 0444, &lba_size_ops),
+    SYS_ATTR("size", uint64_t, 0444, entry_size_get),
+    SYS_ATTR("lba_size", uint64_t, 0444, entry_lba_size_get),
 };
 
 static const struct sys_attr part_attrs[] = {
-    SYS_ATTR("size", uint64_t, 0444, &size_ops),
-    SYS_ATTR("lba_size", uint64_t, 0444, &lba_size_ops),
-    SYS_ATTR_ARRAY("parttype", uint8_t, sizeof(struct guid), 0444, &type_guid_ops),
-    SYS_ATTR_ARRAY("partuuid", uint8_t, sizeof(struct guid), 0444, &unique_guid_ops),
+    SYS_ATTR("size", uint64_t, 0444, entry_size_get),
+    SYS_ATTR("lba_size", uint64_t, 0444, entry_lba_size_get),
+    SYS_ATTR_ARRAY(
+        "parttype",
+        uint8_t,
+        sizeof(struct guid),
+        0444,
+        entry_guid_get,
+        offsetof(struct block_entry, type_guid)
+    ),
+    SYS_ATTR_ARRAY(
+        "partuuid",
+        uint8_t,
+        sizeof(struct guid),
+        0444,
+        entry_guid_get,
+        offsetof(struct block_entry, unique_guid)
+    ),
 };
 
 static errno_t entry_register(struct block_entry* entry, const char* name, const struct sys_attr* attrs, size_t count) {
