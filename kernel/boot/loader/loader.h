@@ -36,6 +36,7 @@ bool loader_page_tables(
 
 bool arch_check_cpu();
 bool arch_paging_map(uint64_t root, uint64_t virt, uint64_t phys, uint64_t size, uint64_t page_size);
+void arch_sync_memory();
 
 [[noreturn]]
 void arch_enter_kernel(uint64_t root, uint64_t entry);

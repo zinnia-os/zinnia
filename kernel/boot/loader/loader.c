@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <boot/loader/loader.h>
+#include <boot/loader/loader_arch.h>
 #include <stdcountof.h>
 #include <string.h>
-
-#if defined(__x86_64__)
-#include <boot/loader/x86_64/loader_arch.h>
-#elif defined(__riscv) && __riscv_xlen == 64
-#include <boot/loader/riscv64/loader_arch.h>
-#else
-#error "Unsupported architecture"
-#endif
 
 extern const uint8_t __kernel_start[];
 extern const uint8_t __kernel_end[];
@@ -68,6 +61,13 @@ void loader_set_mem_map(const struct kernel_image* kernel, struct phys_mem* map,
     memcpy(info->mem_map, map, info->num_mem_maps * sizeof(*map));
 }
 
+static bool map_hhdm(uint64_t root, uint64_t phys, uint64_t size) {
+    // Huge pages need aligned ranges.
+    const uint64_t start = ROUND_DOWN(phys, ARCH_HUGE_PAGE_SIZE);
+    const uint64_t end = ROUND_UP(phys + size, ARCH_HUGE_PAGE_SIZE);
+    return arch_paging_map(root, arch_hhdm_base() + start, start, end - start, ARCH_HUGE_PAGE_SIZE);
+}
+
 bool loader_page_tables(
     const struct kernel_image* kernel,
     uint64_t mem_top,
@@ -79,8 +79,7 @@ bool loader_page_tables(
         return false;
 
     const uint64_t trampoline_virt = ROUND_DOWN((uint64_t)arch_enter_kernel, PAGE_SIZE);
-    if (!arch_paging_map(root, arch_hhdm_base(), 0, ROUND_UP(mem_top, ARCH_HUGE_PAGE_SIZE), ARCH_HUGE_PAGE_SIZE) ||
-        !arch_paging_map(root, kernel->virt, kernel->phys, kernel->size, PAGE_SIZE) ||
+    if (!map_hhdm(root, 0, mem_top) || !arch_paging_map(root, kernel->virt, kernel->phys, kernel->size, PAGE_SIZE) ||
         !arch_paging_map(root, trampoline_virt, ROUND_DOWN(trampoline_phys, PAGE_SIZE), 2 * PAGE_SIZE, PAGE_SIZE))
         return false;
 

@@ -3,7 +3,7 @@
 #include <arch/x86_64/defs.h>
 #include <arch/x86_64/pmap.h>
 #include <boot/loader/loader.h>
-#include <boot/loader/x86_64/loader_arch.h>
+#include <boot/loader/loader_arch.h>
 
 static bool next_table(uint64_t* table, size_t index, uint64_t** out) {
     if (!(table[index] & ARCH_FLAG_PRESENT)) {
@@ -42,4 +42,8 @@ bool arch_paging_map(uint64_t root, uint64_t virt, uint64_t phys, uint64_t size,
     }
 
     return true;
+}
+
+void arch_sync_memory() {
+    // Caches are coherent on x86.
 }

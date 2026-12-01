@@ -360,6 +360,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table* st) {
         };
     }
     loader_set_mem_map(&kernel, mem_map, num_mem);
+    arch_sync_memory();
 
     arch_enter_kernel(root, kernel.entry);
 }
