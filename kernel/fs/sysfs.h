@@ -10,6 +10,7 @@
 #include <lib/utils.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <zinnia/sysfs.h>
 
 struct chardev;
@@ -38,7 +39,7 @@ struct sys_attr {
     const char* name;
     enum sys_attr_type type;
     mode_t mode;
-    uint64_t size;
+    uint64_t count;
     const struct sys_attr_ops* ops;
     const void* arg;
 };
@@ -64,12 +65,12 @@ struct sys_devfile {
 extern const struct sys_attr_ops sys_var_ops;
 extern const struct sys_attr_ops sys_var_ro_ops;
 
-#define SYS_ATTR_VAR(attr_name, attr_type, attr_mode, attr_size, var_ptr, var_validate) \
+#define SYS_ATTR_VAR(attr_name, attr_type, attr_mode, attr_count, var_ptr, var_validate) \
     { \
         .name = (attr_name), \
         .type = (attr_type), \
         .mode = (attr_mode), \
-        .size = (attr_size), \
+        .count = (attr_count), \
         .ops = ((attr_mode) & 0222) ? &sys_var_ops : &sys_var_ro_ops, \
         .arg = &(const struct sys_var){.ptr = (void*)(var_ptr), .validate = (var_validate)}, \
     }
@@ -102,6 +103,74 @@ void sys_node_unref(struct sys_node* node);
 void* sys_node_priv(struct sys_node* node);
 void sys_node_set_release(struct sys_node* node, void (*release)(void* priv));
 const struct sys_attr* sys_node_attr(struct sys_node* node);
+
+#define SYS_ATTR_ARG(value) ((const void*)(uintptr_t)(value))
+
+#define SYS_ATTR_TYPE(ctype) \
+    _Generic( \
+        (ctype)0, \
+        uint8_t: SYS_U8, \
+        uint16_t: SYS_U16, \
+        uint32_t: SYS_U32, \
+        uint64_t: SYS_U64, \
+        int8_t: SYS_I8, \
+        int16_t: SYS_I16, \
+        int32_t: SYS_I32, \
+        int64_t: SYS_I64, \
+        bool: SYS_BOOL \
+    )
+
+#define SYS_ATTR(attr_name, ctype, attr_mode, attr_ops, ...) \
+    SYS_ATTR_ARRAY(attr_name, ctype, 1, attr_mode, attr_ops __VA_OPT__(, ) __VA_ARGS__)
+
+#define SYS_ATTR_ARRAY(attr_name, ctype, attr_count, attr_mode, attr_ops, ...) \
+    { \
+        .name = (attr_name), \
+        .type = SYS_ATTR_TYPE(ctype), \
+        .mode = (attr_mode), \
+        .count = (attr_count), \
+        .ops = (attr_ops)__VA_OPT__(, .arg = SYS_ATTR_ARG(__VA_ARGS__)), \
+    }
+
+#define SYS_ATTR_STRING(attr_name, max_len, attr_mode, attr_ops, ...) \
+    { \
+        .name = (attr_name), \
+        .type = SYS_STRING, \
+        .mode = (attr_mode), \
+        .count = (max_len), \
+        .ops = (attr_ops)__VA_OPT__(, .arg = SYS_ATTR_ARG(__VA_ARGS__)), \
+    }
+
+// Returns the `arg` of the attribute behind `attr` as an integer.
+static inline uintptr_t sys_node_arg(struct sys_node* attr) {
+    return (uintptr_t)sys_node_attr(attr)->arg;
+}
+
+// Copies `value` into an attribute buffer of `*len` bytes and updates `*len`.
+static inline errno_t sys_put_string(void* buf, size_t* len, const char* value) {
+    if (!value) {
+        *len = 0;
+        return 0;
+    }
+
+    *len = strnlen(value, *len);
+    memcpy(buf, value, *len);
+    return 0;
+}
+
+#define SYS_PUT_FN(suffix, type) \
+    static inline errno_t sys_put_##suffix(void* buf, type value) { \
+        memcpy(buf, &value, sizeof(value)); \
+        return 0; \
+    }
+
+SYS_PUT_FN(u8, uint8_t)
+SYS_PUT_FN(u32, uint32_t)
+SYS_PUT_FN(u64, uint64_t)
+SYS_PUT_FN(i8, int8_t)
+SYS_PUT_FN(i32, int32_t)
+
+#undef SYS_PUT_FN
 
 errno_t sys_chardev_lookup(dev_t dev, struct chardev** out);
 errno_t sys_blockdev_lookup(dev_t dev, struct blockdev** out);

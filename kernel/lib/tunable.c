@@ -262,7 +262,7 @@ static void tunable_sysfs_init(struct boot_info* info) {
             .name = tunable->name,
             .type = attr_types[tunable->type],
             .mode = read_only ? 0444 : 0644,
-            .size = tunable_width(tunable),
+            .count = 1,
             .ops = read_only ? &tunable_attr_ro_ops : &tunable_attr_ops,
         };
 

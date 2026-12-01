@@ -135,6 +135,11 @@ static size_t type_width(enum sys_attr_type type) {
     }
 }
 
+// Size in bytes of the whole attribute.
+static size_t attr_size(const struct sys_attr* attr) {
+    return attr->count * type_width(attr->type);
+}
+
 // Turns every byte into 0 or 1.
 static void normalize_bools(uint8_t* buffer, size_t length) {
     for (size_t i = 0; i < length; i++)
@@ -213,7 +218,8 @@ static errno_t attr_read(struct vfs_file* file, iovec_iter_t* out, uint64_t offs
     if (!attr->ops->get)
         return EPERM;
 
-    if (offset >= attr->size) {
+    const size_t size = attr_size(attr);
+    if (offset >= size) {
         *out_read = 0;
         return 0;
     }
@@ -227,8 +233,8 @@ static errno_t attr_read(struct vfs_file* file, iovec_iter_t* out, uint64_t offs
     size_t buffer_size;
 
     if (attr->type == SYS_STRING) {
-        buffer_size = attr->size;
-    } else if (attr->size == element_size) {
+        buffer_size = size;
+    } else if (attr->count == 1) {
         // Scalars must be read in one piece.
         if (offset != 0 || requested < element_size)
             return EINVAL;
@@ -238,7 +244,7 @@ static errno_t attr_read(struct vfs_file* file, iovec_iter_t* out, uint64_t offs
         if (offset % element_size != 0 || requested < element_size)
             return EINVAL;
         first = offset / element_size;
-        count = MIN(requested, attr->size - offset) / element_size;
+        count = MIN(requested, size - offset) / element_size;
         buffer_size = count * element_size;
     }
 
@@ -283,6 +289,7 @@ static errno_t attr_write(struct vfs_file* file, iovec_iter_t* in, uint64_t offs
         return EPERM;
 
     const size_t element_size = type_width(attr->type);
+    const size_t size = attr_size(attr);
     const size_t length = iovec_iter_len(in);
 
     // Work out which elements the write covers.
@@ -291,16 +298,16 @@ static errno_t attr_write(struct vfs_file* file, iovec_iter_t* in, uint64_t offs
 
     if (attr->type == SYS_STRING) {
         // Strings are always replaced as a whole.
-        if (offset != 0 || length > attr->size)
+        if (offset != 0 || length > size)
             return EINVAL;
-    } else if (attr->size == element_size) {
+    } else if (attr->count == 1) {
         // Scalars must be written in one piece.
         if (offset != 0 || length != element_size)
             return EINVAL;
     } else {
         // Arrays can be written to a whole number of elements as long as they stay in bounds.
         const bool aligned = offset % element_size == 0 && length % element_size == 0;
-        const bool in_bounds = offset <= attr->size && length <= attr->size - offset;
+        const bool in_bounds = offset <= size && length <= size - offset;
         if (!aligned || !in_bounds || length == 0)
             return EINVAL;
         first = offset / element_size;
@@ -376,7 +383,7 @@ static errno_t var_get(struct sys_node* node, uint64_t first, size_t count, void
     const struct sys_var* var = attr->arg;
 
     if (attr->type == SYS_STRING) {
-        const size_t length = strnlen(var->ptr, MIN(attr->size, *out_len));
+        const size_t length = strnlen(var->ptr, MIN(attr_size(attr), *out_len));
         memcpy(buffer, var->ptr, length);
         *out_len = length;
         return 0;
@@ -422,7 +429,7 @@ static errno_t var_set(struct sys_node* node, uint64_t first, size_t count, cons
 
     if (attr->type == SYS_STRING) {
         memcpy(var->ptr, buffer, length);
-        memset((uint8_t*)var->ptr + length, 0, attr->size - length);
+        memset((uint8_t*)var->ptr + length, 0, attr_size(attr) - length);
         return 0;
     }
 
@@ -719,9 +726,7 @@ static errno_t attr_create_locked(
     void* priv,
     struct sys_node** out
 ) {
-    // The size has to hold a whole number of elements.
-    const size_t element_size = type_width(attr->type);
-    if (!attr->ops || attr->size == 0 || attr->size % element_size != 0)
+    if (!attr->ops || attr->count == 0)
         return EINVAL;
 
     struct sys_node* node = node_alloc(SYS_KIND_ATTR, priv);
@@ -732,7 +737,8 @@ static errno_t attr_create_locked(
     // Attributes without a setter are never writable.
     const mode_t mode = attr->ops->set ? attr->mode : attr->mode & ~0222;
 
-    errno_t status = node_attach(parent, attr->name, node, VNODE_CHARDEV, &sys_attr_vnode_ops, mode, 0, attr->size);
+    errno_t status =
+        node_attach(parent, attr->name, node, VNODE_CHARDEV, &sys_attr_vnode_ops, mode, 0, attr_size(attr));
     return finish_create(status, node, out);
 }
 

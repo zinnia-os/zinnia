@@ -335,15 +335,15 @@ static const struct sys_attr_ops type_guid_ops = {.get = entry_get_type_guid};
 static const struct sys_attr_ops unique_guid_ops = {.get = entry_get_unique_guid};
 
 static const struct sys_attr disk_attrs[] = {
-    {.name = "size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &size_ops},
-    {.name = "lba_size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &lba_size_ops},
+    SYS_ATTR("size", uint64_t, 0444, &size_ops),
+    SYS_ATTR("lba_size", uint64_t, 0444, &lba_size_ops),
 };
 
 static const struct sys_attr part_attrs[] = {
-    {.name = "size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &size_ops},
-    {.name = "lba_size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &lba_size_ops},
-    {.name = "parttype", .type = SYS_U8, .mode = 0444, .size = sizeof(struct guid), .ops = &type_guid_ops},
-    {.name = "partuuid", .type = SYS_U8, .mode = 0444, .size = sizeof(struct guid), .ops = &unique_guid_ops},
+    SYS_ATTR("size", uint64_t, 0444, &size_ops),
+    SYS_ATTR("lba_size", uint64_t, 0444, &lba_size_ops),
+    SYS_ATTR_ARRAY("parttype", uint8_t, sizeof(struct guid), 0444, &type_guid_ops),
+    SYS_ATTR_ARRAY("partuuid", uint8_t, sizeof(struct guid), 0444, &unique_guid_ops),
 };
 
 static errno_t entry_register(struct block_entry* entry, const char* name, const struct sys_attr* attrs, size_t count) {

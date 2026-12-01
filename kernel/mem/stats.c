@@ -37,10 +37,10 @@ static const struct sys_attr_ops cached_ops = {.get = cached_get};
 static const struct sys_attr_ops available_ops = {.get = available_get};
 
 static const struct sys_attr mem_attrs[] = {
-    {.name = "total", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &total_ops},
-    {.name = "free", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &free_ops},
-    {.name = "cached", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &cached_ops},
-    {.name = "available", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t), .ops = &available_ops},
+    SYS_ATTR("total", uint64_t, 0444, &total_ops),
+    SYS_ATTR("free", uint64_t, 0444, &free_ops),
+    SYS_ATTR("cached", uint64_t, 0444, &cached_ops),
+    SYS_ATTR("available", uint64_t, 0444, &available_ops),
 };
 
 [[__init]]

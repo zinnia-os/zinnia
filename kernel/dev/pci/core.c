@@ -351,28 +351,15 @@ static const struct sys_attr_ops device_ops = {.get = device_get};
 static const struct sys_attr_ops class_ops = {.get = class_get};
 
 static const struct sys_attr pci_attrs[] = {
-    {.name = "vendor", .type = SYS_U16, .mode = 0444, .size = sizeof(uint16_t), .ops = &vendor_ops},
-    {.name = "device", .type = SYS_U16, .mode = 0444, .size = sizeof(uint16_t), .ops = &device_ops},
-    {.name = "class", .type = SYS_U32, .mode = 0444, .size = sizeof(uint32_t), .ops = &class_ops},
-    {.name = "config_header", .type = SYS_U8, .mode = 0444, .size = 64, .ops = &config_header_ops},
-    {.name = "bar_size", .type = SYS_U64, .mode = 0444, .size = sizeof(uint64_t) * PCI_NUM_BARS, .ops = &bar_size_ops},
+    SYS_ATTR("vendor", uint16_t, 0444, &vendor_ops),
+    SYS_ATTR("device", uint16_t, 0444, &device_ops),
+    SYS_ATTR("class", uint32_t, 0444, &class_ops),
+    SYS_ATTR_ARRAY("config_header", uint8_t, 64, 0444, &config_header_ops),
+    SYS_ATTR_ARRAY("bar_size", uint64_t, PCI_NUM_BARS, 0444, &bar_size_ops),
 };
 
-static const struct sys_attr pci_config_attr = {
-    .name = "config",
-    .type = SYS_U8,
-    .mode = 0600,
-    .size = 256,
-    .ops = &config_ops,
-};
-
-static const struct sys_attr pci_config_ext_attr = {
-    .name = "config",
-    .type = SYS_U8,
-    .mode = 0600,
-    .size = 4096,
-    .ops = &config_ops,
-};
+static const struct sys_attr pci_config_attr = SYS_ATTR_ARRAY("config", uint8_t, 256, 0600, &config_ops);
+static const struct sys_attr pci_config_ext_attr = SYS_ATTR_ARRAY("config", uint8_t, 4096, 0600, &config_ops);
 
 static void pci_size_bars(struct pci_device* dev) {
     const uint8_t layout = dev->header_type & PCI_HEADER_TYPE_MASK;
