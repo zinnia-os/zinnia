@@ -27,6 +27,16 @@ static void console_option(const char* value) {
 }
 CMDLINE_OPTION("console", "Name of the console to use for /dev/console", console_option);
 
+static const char* boot_console_name;
+static void boot_console_option(const char* value) {
+    boot_console_name = value;
+}
+CMDLINE_OPTION("boot_console", "Name of the early boot console to enable", boot_console_option);
+
+bool console_boot_enabled(const char* name) {
+    return boot_console_name && !strcmp(boot_console_name, name);
+}
+
 static void write_kernel(struct console* con, const char* buf, size_t len) {
     size_t start = 0;
     for (size_t i = 0; i < len; i++) {
@@ -99,6 +109,10 @@ static void set_tty(struct console* con, struct tty* tty) {
 }
 
 static void attach_tty(struct console* con) {
+    // Boot consoles are output only.
+    if (con->flags & CONSOLE_BOOT)
+        return;
+
     if (con->get_tty) {
         struct tty* tty = con->get_tty(con);
         if (tty)
@@ -133,7 +147,28 @@ static void attach_tty(struct console* con) {
 }
 
 void console_register(struct console* con) {
+    const bool boot = con->flags & CONSOLE_BOOT;
+
+    // If a non-boot console is registered, all other boot consoles get dropped.
+    struct console* dropped = nullptr;
+    if (!boot) {
+        spin_lock(&console_lock);
+        for (struct console** link = &registered; *link;) {
+            struct console* it = *link;
+            if (!(it->flags & CONSOLE_BOOT)) {
+                link = &it->next;
+                continue;
+            }
+            *link = it->next;
+            it->next = dropped;
+            dropped = it;
+        }
+        spin_unlock(&console_lock);
+    }
+
+    // Clear the console.
     con->write(con, "\ec", 2);
+
     log_replay(console_replay_write, con);
     con->tty = nullptr;
     con->next = nullptr;
@@ -145,7 +180,9 @@ void console_register(struct console* con) {
     const bool ready = ttys_ready;
     spin_unlock(&console_lock);
 
-    log("Registered console \"%s\"\n", con->name);
+    log("Registered %sconsole \"%s\"\n", boot ? "boot " : "", con->name);
+    for (struct console* it = dropped; it; it = it->next)
+        log("Disabled boot console \"%s\"\n", it->name);
 
     if (ready)
         attach_tty(con);

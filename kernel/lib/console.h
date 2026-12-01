@@ -16,9 +16,15 @@ enum console_prio : uint8_t {
     CONSOLE_PRIO_DISPLAY,
 };
 
+enum console_flags : uint8_t {
+    // Only used during boot and deactivated once a real console registers.
+    CONSOLE_BOOT = 1 << 0,
+};
+
 struct console {
     const char* name;
     enum console_prio priority;
+    enum console_flags flags;
     uint16_t cols;
     uint16_t rows;
 
@@ -38,6 +44,9 @@ void console_register(struct console* con);
 
 // Unregisters a regular console.
 void console_unregister(struct console* con);
+
+// Returns true if `name` was selected with "boot_console=".
+bool console_boot_enabled(const char* name);
 
 // Writes a message to a console.
 void console_write(const char* buf, size_t len);

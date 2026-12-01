@@ -7,6 +7,7 @@ kernel_c_args += [
 kernel_sources += files(
     'apic.c',
     'archctl.c',
+    'bootcon.c',
     'gdt.c',
     'hpet.c',
     'idt.c',

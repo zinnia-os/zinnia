@@ -22,12 +22,14 @@ static void sbi_write(struct console* con, const char* buf, size_t count) {
 static struct console sbi_console = {
     .name = "sbi",
     .priority = CONSOLE_PRIO_SERIAL,
+    .flags = CONSOLE_BOOT,
     .write = sbi_write,
 };
 
 [[__init]]
 static void sbi_init(struct boot_info*) {
-    console_register(&sbi_console);
+    if (console_boot_enabled(sbi_console.name))
+        console_register(&sbi_console);
 }
 INIT_TASK(sbi_stage, "arch.riscv64.sbi", sbi_init);
 INIT_ENTAILS(sbi_stage, console_stage);
