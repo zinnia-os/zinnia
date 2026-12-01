@@ -3,7 +3,6 @@
 #include <lib/assert.h>
 #include <lib/console.h>
 #include <lib/init.h>
-#include <lib/sched.h>
 #include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
@@ -203,4 +202,4 @@ void fbcon_init(struct boot_info* info) {
     console_register(&fbcon_con);
 }
 INIT_TASK(fbcon_stage, "dev.video.fbcon", fbcon_init);
-INIT_DEPENDS(fbcon_stage, sched_stage);
+INIT_DEPENDS(fbcon_stage, mem_stage);
