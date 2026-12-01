@@ -8,18 +8,62 @@ constexpr size_t MEM_MAP_SLACK = 64;
 
 struct efi_boot_services* bs;
 
-bool loader_alloc(enum phys_mem_usage usage, size_t size, uint64_t* out) {
-    enum efi_memory_type efi_type = EFI_LOADER_DATA;
-    if (usage == PHYS_STATIC)
-        efi_type = MEM_STATIC;
-    else if (usage == PHYS_RECLAIMABLE)
-        efi_type = MEM_RECLAIMABLE;
+constexpr size_t MAX_TRACKED = 256;
+static struct {
+    uint64_t base;
+    uint64_t length;
+    enum phys_mem_usage usage;
+} tracked[MAX_TRACKED];
+static size_t num_tracked;
 
+bool loader_alloc(enum phys_mem_usage usage, size_t size, uint64_t* out) {
     const size_t pages = DIV_CEIL(size, PAGE_SIZE);
-    if (bs->allocate_pages(EFI_ALLOCATE_ANY_PAGES, efi_type, pages, out))
+    if (bs->allocate_pages(EFI_ALLOCATE_ANY_PAGES, EFI_LOADER_DATA, pages, out))
         return false;
     memset((void*)*out, 0, pages * PAGE_SIZE);
+    if (usage == PHYS_USABLE)
+        return true;
+
+    const uint64_t length = pages * PAGE_SIZE;
+    for (size_t i = 0; i < num_tracked; i++) {
+        if (tracked[i].usage != usage)
+            continue;
+        if (tracked[i].base + tracked[i].length == *out) {
+            tracked[i].length += length;
+            return true;
+        }
+        if (*out + length == tracked[i].base) {
+            tracked[i].base = *out;
+            tracked[i].length += length;
+            return true;
+        }
+    }
+
+    if (num_tracked == MAX_TRACKED) {
+        bs->free_pages(*out, pages);
+        return false;
+    }
+    tracked[num_tracked++] = (typeof(tracked[0])){*out, length, usage};
     return true;
+}
+
+static uint64_t map_buf;
+static size_t map_capacity;
+static uint64_t mem_buf;
+static size_t mem_capacity;
+
+static bool alloc_map_buffers(size_t map_size, size_t desc_size) {
+    if (map_buf) {
+        bs->free_pages(map_buf, DIV_CEIL(map_capacity, PAGE_SIZE));
+        bs->free_pages(mem_buf, DIV_CEIL(mem_capacity * sizeof(struct phys_mem), PAGE_SIZE));
+        map_buf = mem_buf = 0;
+    }
+
+    map_capacity = map_size + MEM_MAP_SLACK * desc_size;
+    mem_capacity = map_capacity / desc_size + 2 * MAX_TRACKED;
+    if (!loader_alloc(PHYS_USABLE, map_capacity, &map_buf))
+        return false;
+    return loader_alloc(PHYS_USABLE, mem_capacity * sizeof(struct phys_mem), &mem_buf);
 }
 
 void* loader_ptr(uint64_t phys) {
@@ -82,10 +126,7 @@ static enum phys_mem_usage convert_mem_type(uint32_t type) {
     case EFI_CONVENTIONAL_MEMORY:
         return PHYS_USABLE;
     case EFI_ACPI_RECLAIM_MEMORY:
-    case MEM_RECLAIMABLE:
         return PHYS_RECLAIMABLE;
-    case MEM_STATIC:
-        return PHYS_STATIC;
     default:
         return PHYS_RESERVED;
     }
@@ -129,13 +170,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table* st) {
     if (status != EFI_BUFFER_TOO_SMALL)
         return status;
 
-    const size_t map_capacity = map_size + MEM_MAP_SLACK * desc_size;
-    uint64_t map;
-    if (!loader_alloc(PHYS_USABLE, map_capacity, &map))
-        return EFI_OUT_OF_RESOURCES;
-
-    uint64_t mem;
-    if (!loader_alloc(PHYS_USABLE, map_capacity / desc_size * sizeof(struct phys_mem), &mem))
+    if (!alloc_map_buffers(map_size, desc_size))
         return EFI_OUT_OF_RESOURCES;
 
     // Use the load options as the command line.
@@ -317,14 +352,21 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table* st) {
     stub_log(info->cmdline[0] ? u"Using a command line\r\n" : u"No command line given\r\n");
 
     // Map everything up to the highest non-reserved address.
-    map_size = map_capacity;
-    status = bs->get_memory_map(&map_size, (struct efi_memory_descriptor*)map, &map_key, &desc_size, &desc_version);
+    while (true) {
+        map_size = map_capacity;
+        status =
+            bs->get_memory_map(&map_size, (struct efi_memory_descriptor*)map_buf, &map_key, &desc_size, &desc_version);
+        if (status != EFI_BUFFER_TOO_SMALL)
+            break;
+        if (!alloc_map_buffers(map_size, desc_size))
+            return EFI_OUT_OF_RESOURCES;
+    }
     if (status)
         return status;
 
     uint64_t top = 0;
     for (size_t off = 0; off + desc_size <= map_size; off += desc_size) {
-        const struct efi_memory_descriptor* desc = (const struct efi_memory_descriptor*)(map + off);
+        const struct efi_memory_descriptor* desc = (const struct efi_memory_descriptor*)(map_buf + off);
         if (convert_mem_type(desc->type) != PHYS_RESERVED)
             top = MAX(top, desc->physical_start + desc->number_of_pages * PAGE_SIZE);
     }
@@ -337,27 +379,56 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table* st) {
 
     // Exit boot services.
     for (size_t attempt = 0;; attempt++) {
+        if (attempt == 128)
+            return status;
+
         map_size = map_capacity;
-        status = bs->get_memory_map(&map_size, (struct efi_memory_descriptor*)map, &map_key, &desc_size, &desc_version);
+        status =
+            bs->get_memory_map(&map_size, (struct efi_memory_descriptor*)map_buf, &map_key, &desc_size, &desc_version);
+        if (status == EFI_BUFFER_TOO_SMALL) {
+            if (!alloc_map_buffers(map_size, desc_size))
+                return EFI_OUT_OF_RESOURCES;
+            continue;
+        }
         if (status)
             return status;
+
         status = bs->exit_boot_services(image_handle, map_key);
         if (!status)
             break;
-        if (attempt == 8)
-            return status;
     }
 
     // Hand the final memory map to the kernel.
-    struct phys_mem* mem_map = (struct phys_mem*)mem;
+    struct phys_mem* mem_map = (struct phys_mem*)mem_buf;
     size_t num_mem = 0;
     for (size_t off = 0; off + desc_size <= map_size; off += desc_size) {
-        const struct efi_memory_descriptor* desc = (const struct efi_memory_descriptor*)(map + off);
-        mem_map[num_mem++] = (struct phys_mem){
-            .address = desc->physical_start,
-            .length = desc->number_of_pages * PAGE_SIZE,
-            .usage = convert_mem_type(desc->type),
-        };
+        const struct efi_memory_descriptor* desc = (const struct efi_memory_descriptor*)(map_buf + off);
+        const uint64_t end = desc->physical_start + desc->number_of_pages * PAGE_SIZE;
+        if (desc->type != EFI_LOADER_DATA) {
+            mem_map[num_mem++] = (struct phys_mem){
+                .address = desc->physical_start,
+                .length = end - desc->physical_start,
+                .usage = convert_mem_type(desc->type),
+            };
+            continue;
+        }
+
+        for (uint64_t cur = desc->physical_start; cur < end;) {
+            uint64_t run_end = end;
+            enum phys_mem_usage usage = PHYS_USABLE;
+            for (size_t i = 0; i < num_tracked; i++) {
+                const uint64_t t_end = tracked[i].base + tracked[i].length;
+                if (cur >= tracked[i].base && cur < t_end) {
+                    usage = tracked[i].usage;
+                    run_end = MIN(run_end, t_end);
+                    break;
+                }
+                if (tracked[i].base > cur && tracked[i].base < run_end)
+                    run_end = tracked[i].base;
+            }
+            mem_map[num_mem++] = (struct phys_mem){cur, run_end - cur, usage};
+            cur = run_end;
+        }
     }
     loader_set_mem_map(&kernel, mem_map, num_mem);
     arch_sync_memory();
