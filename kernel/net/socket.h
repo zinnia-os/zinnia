@@ -8,6 +8,7 @@
 #include <lib/atomic.h>
 #include <lib/errno.h>
 #include <lib/iovec.h>
+#include <lib/mutex.h>
 #include <lib/refcount.h>
 #include <lib/tailq.h>
 #include <stddef.h>
@@ -154,6 +155,17 @@ void socket_release(struct socket* sock);
 errno_t socket_getsockopt(struct socket* sock, int level, int name, void* buf, size_t* len);
 errno_t socket_setsockopt(struct socket* sock, int level, int name, const void* buf, size_t len);
 
+// Sleeps on `table` with `lock` held and maps the result to a socket call status.
+errno_t socket_wait(struct poll_table* table, mutex_t* lock, const uint64_t* deadline);
+// Like `socket_wait`, but without a lock.
+errno_t socket_wait_unlocked(struct poll_table* table, const uint64_t* deadline);
+// Copies an option value of `size` bytes into a getsockopt buffer of `*len` bytes and updates `*len`.
+void socket_put_option(void* buf, size_t* len, const void* value, size_t size);
+void socket_put_int(void* buf, size_t* len, int value);
+
 size_t socket_rcvbuf(struct socket* sock);
+size_t socket_sndbuf(struct socket* sock);
+bool socket_reuse_addr(struct socket* sock);
+void socket_copy_opts(struct socket* dst, struct socket* src);
 const uint64_t* socket_deadline(struct socket* sock, bool send, uint64_t* storage);
 void socket_send_sigpipe(enum msg_flags flags);

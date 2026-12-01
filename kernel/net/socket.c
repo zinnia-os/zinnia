@@ -145,6 +145,22 @@ size_t socket_rcvbuf(struct socket* sock) {
     return atomic_load(&sock->opts.rcvbuf, ATOMIC_RELAXED);
 }
 
+bool socket_reuse_addr(struct socket* sock) {
+    return atomic_load(&sock->opts.flags, ATOMIC_RELAXED) & (1U << __SO_REUSEADDR);
+}
+
+size_t socket_sndbuf(struct socket* sock) {
+    return atomic_load(&sock->opts.sndbuf, ATOMIC_RELAXED);
+}
+
+void socket_copy_opts(struct socket* dst, struct socket* src) {
+    atomic_store(&dst->opts.flags, atomic_load(&src->opts.flags, ATOMIC_RELAXED), ATOMIC_RELAXED);
+    atomic_store(&dst->opts.rcvbuf, socket_rcvbuf(src), ATOMIC_RELAXED);
+    atomic_store(&dst->opts.sndbuf, socket_sndbuf(src), ATOMIC_RELAXED);
+    atomic_store(&dst->opts.rcvtimeo_ns, atomic_load(&src->opts.rcvtimeo_ns, ATOMIC_RELAXED), ATOMIC_RELAXED);
+    atomic_store(&dst->opts.sndtimeo_ns, atomic_load(&src->opts.sndtimeo_ns, ATOMIC_RELAXED), ATOMIC_RELAXED);
+}
+
 const uint64_t* socket_deadline(struct socket* sock, bool send, uint64_t* storage) {
     const uint64_t ns = atomic_load(send ? &sock->opts.sndtimeo_ns : &sock->opts.rcvtimeo_ns, ATOMIC_RELAXED);
     if (!ns)
@@ -176,18 +192,36 @@ static bool is_flag_option(int name) {
     }
 }
 
-static void put_option(void* buf, size_t* len, const void* value, size_t size) {
+static errno_t wait_result(errno_t status, const uint64_t* deadline) {
+    if (status == ETIMEDOUT)
+        return EAGAIN;
+    if (status == EINTR)
+        return deadline ? EINTR : ERESTART;
+    return status;
+}
+
+errno_t socket_wait(struct poll_table* table, mutex_t* lock, const uint64_t* deadline) {
+    return wait_result(poll_table_sleep(table, lock, deadline), deadline);
+}
+
+errno_t socket_wait_unlocked(struct poll_table* table, const uint64_t* deadline) {
+    errno_t status = poll_table_wait(table, deadline);
+    atomic_store(&table->triggered, false, ATOMIC_RELAXED);
+    return wait_result(status, deadline);
+}
+
+void socket_put_option(void* buf, size_t* len, const void* value, size_t size) {
     *len = MIN(*len, size);
     memcpy(buf, value, *len);
 }
 
-static void put_int(void* buf, size_t* len, int value) {
-    put_option(buf, len, &value, sizeof(value));
+void socket_put_int(void* buf, size_t* len, int value) {
+    socket_put_option(buf, len, &value, sizeof(value));
 }
 
 static void put_timeout(void* buf, size_t* len, uint64_t ns) {
     const timeval_t tv = time_tv_from_nano(ns);
-    put_option(buf, len, &tv, sizeof(tv));
+    socket_put_option(buf, len, &tv, sizeof(tv));
 }
 
 errno_t socket_getsockopt(struct socket* sock, int level, int name, void* buf, size_t* len) {
@@ -200,28 +234,28 @@ errno_t socket_getsockopt(struct socket* sock, int level, int name, void* buf, s
         return ENOPROTOOPT;
 
     if (is_flag_option(name)) {
-        put_int(buf, len, !!(atomic_load(&sock->opts.flags, ATOMIC_RELAXED) & (1U << name)));
+        socket_put_int(buf, len, !!(atomic_load(&sock->opts.flags, ATOMIC_RELAXED) & (1U << name)));
         return 0;
     }
 
     switch (name) {
     case __SO_TYPE:
-        put_int(buf, len, sock->type);
+        socket_put_int(buf, len, sock->type);
         return 0;
     case __SO_DOMAIN:
-        put_int(buf, len, sock->family);
+        socket_put_int(buf, len, sock->family);
         return 0;
     case __SO_PROTOCOL:
-        put_int(buf, len, sock->protocol);
+        socket_put_int(buf, len, sock->protocol);
         return 0;
     case __SO_ERROR:
-        put_int(buf, len, 0);
+        socket_put_int(buf, len, 0);
         return 0;
     case __SO_RCVBUF:
-        put_int(buf, len, atomic_load(&sock->opts.rcvbuf, ATOMIC_RELAXED));
+        socket_put_int(buf, len, atomic_load(&sock->opts.rcvbuf, ATOMIC_RELAXED));
         return 0;
     case __SO_SNDBUF:
-        put_int(buf, len, atomic_load(&sock->opts.sndbuf, ATOMIC_RELAXED));
+        socket_put_int(buf, len, socket_sndbuf(sock));
         return 0;
     case __SO_RCVTIMEO:
         put_timeout(buf, len, atomic_load(&sock->opts.rcvtimeo_ns, ATOMIC_RELAXED));
