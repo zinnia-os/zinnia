@@ -10,5 +10,6 @@
 #define __MNT_NOATIME  (1 << 4)
 #define __MNT_REMOUNT  (1 << 5)
 #define __MNT_FORCE    (1 << 6)
+#define __MNT_MOVE     (1 << 7)
 
 #endif

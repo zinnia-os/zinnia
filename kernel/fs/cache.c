@@ -256,7 +256,7 @@ static errno_t lookup_inner(
     // In that case, skip the first character and use the current root as a starting point.
     struct vfs_path current;
     if (path[0] == '/') {
-        current = vfs_path_clone(root);
+        current = cross_mounts(root);
         path++;
     } else {
         current = vfs_path_clone(start);

@@ -224,3 +224,40 @@ errno_t vfs_path_unmount(struct vfs_path path) {
     vfs_mount_unref(mount);
     return status;
 }
+
+errno_t vfs_path_move_mount(struct vfs_path from, struct vfs_path to) {
+    struct vfs_mount* mount = from.mount;
+
+    if (from.entry != mount->root || !mount->has_mount_point)
+        return EINVAL;
+
+    // A mount can't go on top of itself or anywhere below it.
+    for (struct vfs_mount* m = to.mount; m; m = m->has_mount_point ? m->mount_point.mount : nullptr) {
+        if (m == mount)
+            return EINVAL;
+    }
+
+    mutex_lock(&to.entry->lock);
+    errno_t status = vec_push(&to.entry->mounts, mount);
+    mutex_unlock(&to.entry->lock);
+
+    if (status)
+        return status;
+
+    struct vfs_entry* point = mount->mount_point.entry;
+
+    mutex_lock(&point->lock);
+    vec_foreach(&point->mounts, i) {
+        if (vec_elem_get(&point->mounts, i) == mount) {
+            vec_remove(&point->mounts, i);
+            break;
+        }
+    }
+    mutex_unlock(&point->lock);
+
+    struct vfs_path old_point = mount->mount_point;
+    mount->mount_point = vfs_path_clone(to);
+    vfs_path_drop(old_point);
+
+    return 0;
+}

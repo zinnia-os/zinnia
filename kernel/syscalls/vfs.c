@@ -1336,6 +1336,24 @@ struct syscall_ret sys_mount(
     if (ret.error)
         goto out;
 
+    if (flags & MNT_MOVE) {
+        // A move can't be combined with any other flag.
+        // `kdata` is the source of the mount and therefore required.
+        if (flags != MNT_MOVE || !kdata) {
+            ret.error = EINVAL;
+            goto out_target;
+        }
+
+        struct vfs_path source;
+        ret.error = lookup_dir(proc, kdata, &source);
+        if (ret.error)
+            goto out_target;
+
+        ret.error = vfs_path_move_mount(source, target);
+        vfs_path_drop(source);
+        goto out_target;
+    }
+
     struct vfs_mount* mount;
     ret.error = vfs_mount(ktype, flags, kdata, &mount);
     if (!ret.error) {
@@ -1344,8 +1362,9 @@ struct syscall_ret sys_mount(
             vfs_unmount(mount);
         vfs_mount_unref(mount);
     }
-    vfs_path_drop(target);
 
+out_target:
+    vfs_path_drop(target);
 out:
     mem_free(kdata, __PATH_MAX);
     mem_free(kdir, __PATH_MAX);

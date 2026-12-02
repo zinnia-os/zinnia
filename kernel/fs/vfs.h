@@ -84,6 +84,7 @@ enum mount_flags : uint32_t {
     MNT_NOATIME = __MNT_NOATIME,
     MNT_REMOUNT = __MNT_REMOUNT,
     MNT_FORCE = __MNT_FORCE,
+    MNT_MOVE = __MNT_MOVE,
 };
 
 enum vfs_lookup_flags : uint32_t {
@@ -177,6 +178,7 @@ errno_t vfs_mount_new(enum mount_flags flags, struct vfs_entry* root, struct vfs
 // Attaches `mount` on top of the entry referenced by `at`.
 errno_t vfs_path_mount(struct vfs_path at, struct vfs_mount* mount);
 errno_t vfs_path_unmount(struct vfs_path path);
+errno_t vfs_path_move_mount(struct vfs_path from, struct vfs_path to);
 
 struct vfs_super_block_ops {
     errno_t (*sync)(struct vfs_super_block* sb);
