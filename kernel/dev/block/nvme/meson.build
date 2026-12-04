@@ -8,3 +8,4 @@ modules += {
         'queue.c',
     ),
 }
+module_rules += {'nvme': files('nvme.rules')}

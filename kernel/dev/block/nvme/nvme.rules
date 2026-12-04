@@ -1,0 +1,1 @@
+subsystem=pci attr.class=0x01 attr.subclass=0x08 attr.prog_if=0x02 load=nvme

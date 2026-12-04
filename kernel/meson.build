@@ -46,6 +46,7 @@ kernel_link_args = [
 kernel_includes = []
 kernel_sources = []
 modules = {}
+module_rules = {}
 
 # These dirs go first so we can add arch-specific flags to drivers.
 subdir('arch' / target_machine.cpu_family())
@@ -134,4 +135,8 @@ foreach name, sources : modular_modules
         install: true,
         install_dir: zinnia_datadir / 'modules',
     )
+
+    if name in module_rules
+        install_data(module_rules[name], install_dir: zinnia_datadir / 'modules')
+    endif
 endforeach
