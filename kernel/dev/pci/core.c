@@ -334,14 +334,23 @@ static errno_t device_get(struct sys_node* attr, uint64_t index, size_t count, v
 }
 
 static errno_t class_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
-    const struct pci_device* dev = sys_node_priv(attr);
-    return sys_put_u32(buf, (uint32_t)dev->class.class << 16 | (uint32_t)dev->class.subclass << 8 | dev->class.prog_if);
+    return sys_put_u8(buf, ((const struct pci_device*)sys_node_priv(attr))->class.class);
+}
+
+static errno_t subclass_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    return sys_put_u8(buf, ((const struct pci_device*)sys_node_priv(attr))->class.subclass);
+}
+
+static errno_t prog_if_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    return sys_put_u8(buf, ((const struct pci_device*)sys_node_priv(attr))->class.prog_if);
 }
 
 static const struct sys_attr pci_attrs[] = {
     SYS_ATTR("vendor", uint16_t, 0444, vendor_get),
     SYS_ATTR("device", uint16_t, 0444, device_get),
-    SYS_ATTR("class", uint32_t, 0444, class_get),
+    SYS_ATTR("class", uint8_t, 0444, class_get),
+    SYS_ATTR("subclass", uint8_t, 0444, subclass_get),
+    SYS_ATTR("prog_if", uint8_t, 0444, prog_if_get),
     SYS_ATTR_ARRAY("config_header", uint8_t, 64, 0444, config_get),
     SYS_ATTR_ARRAY("bar_size", uint64_t, PCI_NUM_BARS, 0444, bar_size_get),
 };
