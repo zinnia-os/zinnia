@@ -91,8 +91,12 @@ void sched_init(struct scheduler* sched) {
     for (size_t i = 0; i < SCHED_PRIO_COUNT; i++)
         tailq_init(&sched->run_queue[i]);
 
+    // Each CPU's idle task gets its own name so we can tell them apart.
+    char name[TASK_NAME_MAX];
+    ksnprintf(name, sizeof(name), "idle%02zu", cpu_of(sched)->id);
+
     struct task* idle_task;
-    assert(task_create("idle", process_kernel(), idle_func, 0, &idle_task) == 0, "Unable to create idle task!");
+    assert(task_create(name, process_kernel(), idle_func, 0, &idle_task) == 0, "Unable to create idle task!");
     idle_task->last_rq = sched;
     sched->idle_task = idle_task;
 
@@ -106,7 +110,7 @@ void sched_init(struct scheduler* sched) {
 
     sched->next_cpu = atomic_load(&all_cpus, ATOMIC_RELAXED);
     while (!atomic_compare_exchange_weak(&all_cpus, &sched->next_cpu, sched, ATOMIC_RELEASE, ATOMIC_RELAXED))
-        ;
+        cpu_pause();
 
     timer_cpu_init();
     timer_init(&sched->preempt_timer, preempt_tick);
