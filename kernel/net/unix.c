@@ -40,6 +40,8 @@ struct unix_record {
     size_t len;
     size_t offset;
     struct unix_addr from;
+    bool has_cred;
+    struct __ucred cred;
     uint8_t data[];
 };
 
@@ -72,6 +74,11 @@ struct unix_sock {
     size_t backlog_len;
     size_t backlog_limit;
 
+    struct __ucred cred;
+    struct __ucred peer_cred;
+    bool has_peer_cred;
+    bool passcred;
+
     struct poll_event read_event;
     struct poll_event write_event;
     tailq_head(struct unix_waiter) waiters;
@@ -88,12 +95,21 @@ static struct unix_sock* unix_of(struct socket* sock) {
     return sock->priv;
 }
 
+static struct __ucred current_cred() {
+    struct process* proc = process_current();
+    return (struct __ucred){.pid = proc->pid, .uid = proc->identity.euid, .gid = proc->identity.egid};
+}
+
 static bool connection_oriented(struct socket* sock) {
     return sock->type != SOCK_DGRAM;
 }
 
 static size_t record_charge(size_t len) {
     return len + UNIX_RECORD_OVERHEAD;
+}
+
+static size_t cmsg_align(size_t len) {
+    return ROUND_UP(len, sizeof(size_t));
 }
 
 static void record_free(struct unix_record* rec) {
@@ -279,6 +295,7 @@ static errno_t unix_new(enum sock_type type, int protocol, struct socket** out) 
     tailq_init(&us->waiters);
     poll_event_init(&us->read_event);
     poll_event_init(&us->write_event);
+    us->cred = current_cred();
 
     struct socket* sock;
     errno_t status = socket_alloc(AF_UNIX, type, protocol, &unix_ops, us, &sock);
@@ -331,6 +348,7 @@ static errno_t unix_create_pair(enum sock_type type, int protocol, struct socket
         return status;
     }
 
+    const struct __ucred cred = current_cred();
     struct unix_sock* ua = unix_of(a);
     struct unix_sock* ub = unix_of(b);
     socket_ref(b);
@@ -341,6 +359,10 @@ static errno_t unix_create_pair(enum sock_type type, int protocol, struct socket
         ua->state = UNIX_CONNECTED;
         ub->state = UNIX_CONNECTED;
     }
+    ua->peer_cred = cred;
+    ub->peer_cred = cred;
+    ua->has_peer_cred = true;
+    ub->has_peer_cred = true;
 
     *out_a = a;
     *out_b = b;
@@ -459,6 +481,7 @@ static errno_t unix_listen(struct socket* sock, int backlog) {
     } else {
         us->state = UNIX_LISTENING;
         us->backlog_limit = MIN((size_t)MAX(backlog, 1), (size_t)__SOMAXCONN);
+        us->cred = current_cred();
     }
     mutex_unlock(&us->lock);
     return status;
@@ -504,7 +527,7 @@ static errno_t unix_accept(struct socket* sock, bool nonblock, struct socket** o
     return 0;
 }
 
-static errno_t backlog_add(struct unix_sock* listener, struct unix_sock* end) {
+static errno_t backlog_add(struct unix_sock* listener, struct unix_sock* end, struct __ucred* out_cred) {
     errno_t status = 0;
     mutex_lock(&listener->lock);
     if (listener->state != UNIX_LISTENING || listener->backlog_len >= listener->backlog_limit) {
@@ -512,6 +535,9 @@ static errno_t backlog_add(struct unix_sock* listener, struct unix_sock* end) {
     } else {
         end->bound = true;
         end->addr = listener->addr;
+        end->passcred = listener->passcred;
+        end->cred = listener->cred;
+        *out_cred = listener->cred;
         tailq_insert_tail(&listener->backlog, end, backlog_link);
         listener->backlog_len++;
     }
@@ -557,6 +583,8 @@ static errno_t connect_stream(struct socket* sock, struct socket* target) {
     socket_ref(sock);
     end->peer = sock;
     end->state = UNIX_CONNECTED;
+    end->peer_cred = current_cred();
+    end->has_peer_cred = true;
 
     socket_ref(server);
     mutex_lock(&us->lock);
@@ -564,13 +592,16 @@ static errno_t connect_stream(struct socket* sock, struct socket* target) {
     us->peer_closed = false;
     mutex_unlock(&us->lock);
 
-    status = backlog_add(listener, end);
+    struct __ucred listener_cred = {};
+    status = backlog_add(listener, end, &listener_cred);
 
     mutex_lock(&us->lock);
     if (status) {
         us->peer = nullptr;
         us->state = UNIX_IDLE;
     } else {
+        us->peer_cred = listener_cred;
+        us->has_peer_cred = true;
         us->state = UNIX_CONNECTED;
     }
     mutex_unlock(&us->lock);
@@ -625,6 +656,38 @@ static errno_t unix_disconnect(struct socket* sock) {
     if (old)
         socket_unref(old);
     return 0;
+}
+
+static bool put_cmsg(struct socket_msg* msg, size_t* off, int type, const void* data, size_t len) {
+    const size_t header = cmsg_align(sizeof(struct __cmsghdr));
+    const size_t total = header + len;
+    if (*off > msg->control_len || msg->control_len - *off < total)
+        return false;
+
+    uint8_t* buf = (uint8_t*)msg->control + *off;
+    const struct __cmsghdr hdr = {.cmsg_len = total, .cmsg_level = __SOL_SOCKET, .cmsg_type = type};
+    memset(buf, 0, header);
+    memcpy(buf, &hdr, sizeof(hdr));
+    memcpy(buf + header, data, len);
+
+    const size_t space = MIN(cmsg_align(total), msg->control_len - *off);
+    memset(buf + total, 0, space - total);
+    *off += space;
+    return true;
+}
+
+static void deliver_control(struct socket_msg* msg, const struct __ucred* cred) {
+    if (!msg->control || !msg->control_len) {
+        if (cred)
+            msg->out_flags |= MSG_CTRUNC;
+        msg->control_len = 0;
+        return;
+    }
+
+    size_t off = 0;
+    if (cred && !put_cmsg(msg, &off, __SCM_CREDENTIALS, cred, sizeof(*cred)))
+        msg->out_flags |= MSG_CTRUNC;
+    msg->control_len = off;
 }
 
 static void set_name(struct socket_msg* msg, const struct unix_addr* from) {
@@ -686,7 +749,13 @@ static errno_t check_receiver(struct socket* sock, struct unix_sock* them) {
     return 0;
 }
 
-static errno_t enqueue(struct unix_sock* them, struct socket_msg* msg, size_t len, const struct unix_addr* from) {
+static errno_t enqueue(
+    struct unix_sock* them,
+    struct socket_msg* msg,
+    size_t len,
+    const struct __ucred* cred,
+    const struct unix_addr* from
+) {
     struct unix_record* rec = mem_alloc(sizeof(*rec) + len, ALLOC_NOZERO);
     if (!rec)
         return ENOBUFS;
@@ -703,6 +772,9 @@ static errno_t enqueue(struct unix_sock* them, struct socket_msg* msg, size_t le
     rec->len = len;
     rec->offset = 0;
     rec->from = *from;
+    rec->has_cred = cred;
+    if (cred)
+        rec->cred = *cred;
 
     tailq_insert_tail(&them->records, rec, link);
     // Count the record header too, or lots of tiny records would never fill up the buffer.
@@ -722,6 +794,7 @@ static errno_t send_stream(
     struct unix_sock* them = unix_of(target);
     const size_t total = iovec_iter_len(msg->iter);
     const bool nonblock = msg->flags & MSG_DONTWAIT;
+    const struct __ucred sender = current_cred();
     uint64_t storage;
     const uint64_t* deadline = socket_deadline(sock, true, &storage);
 
@@ -741,7 +814,7 @@ static errno_t send_stream(
             const size_t space = limit > them->queued ? limit - them->queued : 0;
             if (space > UNIX_RECORD_OVERHEAD) {
                 const size_t chunk = MIN(total - sent, MIN(space - UNIX_RECORD_OVERHEAD, UNIX_STREAM_CHUNK));
-                status = enqueue(them, msg, chunk, from);
+                status = enqueue(them, msg, chunk, them->passcred ? &sender : nullptr, from);
                 if (!status) {
                     sent += chunk;
                     queued = true;
@@ -783,6 +856,7 @@ static errno_t send_record(
     struct unix_sock* them = unix_of(target);
     const size_t len = iovec_iter_len(msg->iter);
     const bool nonblock = msg->flags & MSG_DONTWAIT;
+    const struct __ucred sender = current_cred();
     uint64_t storage;
     const uint64_t* deadline = socket_deadline(sock, true, &storage);
 
@@ -802,7 +876,7 @@ static errno_t send_record(
             if (len > limit - UNIX_RECORD_OVERHEAD) {
                 status = EMSGSIZE;
             } else if (them->queued + record_charge(len) <= limit) {
-                status = enqueue(them, msg, len, from);
+                status = enqueue(them, msg, len, them->passcred ? &sender : nullptr, from);
                 queued = !status;
             } else if (!nonblock && !add_waiter(them, sock)) {
                 status = ENOBUFS;
@@ -832,7 +906,7 @@ static errno_t unix_sendmsg(struct socket* sock, struct socket_msg* msg, size_t*
     if (msg->flags & MSG_OOB)
         return EOPNOTSUPP;
 
-    // TODO: Pass SCM_RIGHTS and SCM_CREDENTIALS control messages.
+    // TODO: Pass SCM_RIGHTS control messages.
     struct socket* target = nullptr;
     struct unix_addr from;
     errno_t status = get_target(sock, msg, &target, &from);
@@ -848,6 +922,33 @@ static errno_t unix_sendmsg(struct socket* sock, struct socket_msg* msg, size_t*
     if (status == EPIPE)
         socket_send_sigpipe(msg->flags);
     return status;
+}
+
+static bool cred_matches(const struct unix_record* rec, bool has_cred, const struct __ucred* cred) {
+    if (rec->has_cred != has_cred)
+        return false;
+    return !has_cred || !memcmp(&rec->cred, cred, sizeof(*cred));
+}
+
+struct recv_meta {
+    struct __ucred cred;
+    bool has_cred;
+    struct unix_addr from;
+};
+
+static void take_meta(const struct unix_record* rec, struct recv_meta* meta) {
+    meta->has_cred = rec->has_cred;
+    meta->cred = rec->cred;
+    meta->from = rec->from;
+}
+
+static errno_t finish_recv(struct socket_msg* msg, struct recv_meta* meta, errno_t status) {
+    if (status)
+        return status;
+
+    set_name(msg, &meta->from);
+    deliver_control(msg, meta->has_cred ? &meta->cred : nullptr);
+    return 0;
 }
 
 static void consume_stream_locked(struct unix_sock* us, struct unix_record** rec, size_t* off, size_t done, bool peek) {
@@ -879,7 +980,7 @@ static errno_t recv_stream(struct socket* sock, struct socket_msg* msg, size_t* 
     uint64_t storage;
     const uint64_t* deadline = socket_deadline(sock, false, &storage);
 
-    struct unix_addr from = {};
+    struct recv_meta meta = {};
     struct unix_waiter* waiters = nullptr;
     size_t copied = 0;
 
@@ -919,8 +1020,13 @@ static errno_t recv_stream(struct socket* sock, struct socket_msg* msg, size_t* 
             continue;
         }
 
-        if (!copied)
-            from = rec->from;
+        // Stop at records whose credentials differ from what we already returned.
+        if (copied) {
+            if (!cred_matches(rec, meta.has_cred, &meta.cred))
+                break;
+        } else {
+            take_meta(rec, &meta);
+        }
 
         size_t done = 0;
         status = iovec_iter_copy_to(msg->iter, rec->data + off, MIN(rec->len - off, want - copied), &done);
@@ -943,12 +1049,10 @@ static errno_t recv_stream(struct socket* sock, struct socket_msg* msg, size_t* 
     poll_table_fini(&table);
     wake_waiters(waiters);
 
-    if (status)
-        return status;
-
-    set_name(msg, &from);
-    *out_received = copied;
-    return 0;
+    status = finish_recv(msg, &meta, status);
+    if (!status)
+        *out_received = copied;
+    return status;
 }
 
 static errno_t recv_record(struct socket* sock, struct socket_msg* msg, size_t* out_received) {
@@ -959,6 +1063,7 @@ static errno_t recv_record(struct socket* sock, struct socket_msg* msg, size_t* 
     uint64_t storage;
     const uint64_t* deadline = socket_deadline(sock, false, &storage);
 
+    struct recv_meta meta = {};
     struct unix_waiter* waiters = nullptr;
     size_t copied = 0;
     size_t len = 0;
@@ -992,15 +1097,15 @@ static errno_t recv_record(struct socket* sock, struct socket_msg* msg, size_t* 
         len = rec->len;
         status = iovec_iter_copy_to(msg->iter, rec->data, MIN(len, want), &copied);
         if (!status) {
-            set_name(msg, &rec->from);
             if (len > want)
                 msg->out_flags |= MSG_TRUNC;
-            if (!peek) {
-                tailq_remove(&us->records, rec, link);
-                us->queued -= record_charge(len);
-                record_free(rec);
-                waiters = detach_waiters(us);
-            }
+            take_meta(rec, &meta);
+        }
+        if (!status && !peek) {
+            tailq_remove(&us->records, rec, link);
+            us->queued -= record_charge(len);
+            record_free(rec);
+            waiters = detach_waiters(us);
         }
     }
     mutex_unlock(&us->lock);
@@ -1008,6 +1113,7 @@ static errno_t recv_record(struct socket* sock, struct socket_msg* msg, size_t* 
     poll_table_fini(&table);
     wake_waiters(waiters);
 
+    status = finish_recv(msg, &meta, status);
     // With MSG_TRUNC the caller wants to know how long the record really was.
     if (!status)
         *out_received = (msg->flags & MSG_TRUNC) ? len : copied;
@@ -1018,9 +1124,6 @@ static errno_t unix_recvmsg(struct socket* sock, struct socket_msg* msg, size_t*
     *out_received = 0;
     if (msg->flags & MSG_OOB)
         return EOPNOTSUPP;
-
-    // TODO: Deliver SCM_RIGHTS and SCM_CREDENTIALS control messages.
-    msg->control_len = 0;
     if (sock->type == SOCK_STREAM)
         return recv_stream(sock, msg, out_received);
     return recv_record(sock, msg, out_received);
@@ -1112,6 +1215,50 @@ static errno_t unix_getpeername(struct socket* sock, struct __sockaddr_storage* 
     errno_t status = unix_getsockname(peer, out, out_len);
     socket_unref(peer);
     return status;
+}
+
+static errno_t unix_getsockopt(struct socket* sock, int level, int name, void* buf, size_t* len) {
+    struct unix_sock* us = unix_of(sock);
+    if (level != __SOL_SOCKET)
+        return ENOPROTOOPT;
+
+    errno_t status = 0;
+    mutex_lock(&us->lock);
+    switch (name) {
+    case __SO_ACCEPTCONN:
+        socket_put_int(buf, len, us->state == UNIX_LISTENING);
+        break;
+    case __SO_PASSCRED:
+        socket_put_int(buf, len, us->passcred);
+        break;
+    case __SO_PEERCRED:
+        if (us->has_peer_cred)
+            socket_put_option(buf, len, &us->peer_cred, sizeof(us->peer_cred));
+        else
+            status = ENOTCONN;
+        break;
+    default:
+        status = ENOPROTOOPT;
+        break;
+    }
+    mutex_unlock(&us->lock);
+    return status;
+}
+
+static errno_t unix_setsockopt(struct socket* sock, int level, int name, const void* buf, size_t len) {
+    struct unix_sock* us = unix_of(sock);
+    if (level != __SOL_SOCKET || name != __SO_PASSCRED)
+        return ENOPROTOOPT;
+
+    int value;
+    if (len < sizeof(value))
+        return EINVAL;
+    memcpy(&value, buf, sizeof(value));
+
+    mutex_lock(&us->lock);
+    us->passcred = value != 0;
+    mutex_unlock(&us->lock);
+    return 0;
 }
 
 static bool peer_writable(struct socket* sock, struct socket* peer, bool wait) {
@@ -1267,7 +1414,6 @@ static void unix_destroy(struct socket* sock) {
     mem_free(unix_of(sock), sizeof(struct unix_sock));
 }
 
-// TODO: Add the SO_PASSCRED and SO_PEERCRED options.
 static const struct socket_ops unix_ops = {
     .bind = unix_bind,
     .listen = unix_listen,
@@ -1279,6 +1425,8 @@ static const struct socket_ops unix_ops = {
     .shutdown = unix_shutdown,
     .getsockname = unix_getsockname,
     .getpeername = unix_getpeername,
+    .getsockopt = unix_getsockopt,
+    .setsockopt = unix_setsockopt,
     .poll = unix_poll,
     .close = unix_close,
     .destroy = unix_destroy,
