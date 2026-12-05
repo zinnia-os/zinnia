@@ -146,6 +146,25 @@ size_t signal_send_pgrp(pid_t pgid, signal_t sig, const struct sig_info* info);
 void signal_flush_ignored(struct process* proc, signal_t sig);
 signal_t signal_dequeue(struct task* task, sigset_t set, struct sig_info* out_info);
 
+enum signal_queue_kind : uint8_t {
+    SIGNAL_QUEUE_THREAD,
+    SIGNAL_QUEUE_SHARED,
+};
+
+// Dequeues a signal in `set` like `signal_dequeue` and returns which queue it came from in `out_from`.
+signal_t signal_dequeue_from(
+    struct task* task,
+    sigset_t set,
+    struct sig_info* out_info,
+    enum signal_queue_kind* out_from
+);
+
+// Puts a dequeued signal back onto the queue it came from.
+void signal_requeue(struct task* task, signal_t sig, const struct sig_info* info, enum signal_queue_kind to);
+
+// Returns whether a signal in `set` is pending for `task`.
+bool signal_peek(struct task* task, sigset_t set);
+
 void signal_deliver(arch_context_t* ctx, const arch_syscall_restart_t* restart);
 
 // Switch to `mask` until the next signal delivery.

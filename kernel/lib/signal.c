@@ -311,18 +311,48 @@ void signal_flush_ignored(struct process* proc, signal_t sig) {
     spin_unlock(&s->lock);
 }
 
-signal_t signal_dequeue(struct task* task, sigset_t set, struct sig_info* out_info) {
+signal_t signal_dequeue_from(
+    struct task* task,
+    sigset_t set,
+    struct sig_info* out_info,
+    enum signal_queue_kind* out_from
+) {
     struct process_signals* s = &task->process->signals;
     struct sig_info info;
     spin_lock(&s->lock);
     signal_t sig = queue_take(&task->signals.queue, set, &info);
+
+    // A caller that has to give the signal back needs to know which queue it came from.
+    const enum signal_queue_kind from = sig ? SIGNAL_QUEUE_THREAD : SIGNAL_QUEUE_SHARED;
     if (!sig)
         sig = queue_take(&s->shared, set, &info);
     note_taken(task->process, sig, &info);
     spin_unlock(&s->lock);
     if (sig && out_info)
         *out_info = info;
+    if (out_from)
+        *out_from = from;
     return sig;
+}
+
+signal_t signal_dequeue(struct task* task, sigset_t set, struct sig_info* out_info) {
+    return signal_dequeue_from(task, set, out_info, nullptr);
+}
+
+void signal_requeue(struct task* task, signal_t sig, const struct sig_info* info, enum signal_queue_kind to) {
+    struct process_signals* s = &task->process->signals;
+    spin_lock(&s->lock);
+    queue_add(to == SIGNAL_QUEUE_THREAD ? &task->signals.queue : &s->shared, sig, info);
+    spin_unlock(&s->lock);
+    // Pollers might have missed the signal while it was off the queue.
+    poll_event_notify(&s->event);
+}
+
+bool signal_peek(struct task* task, sigset_t set) {
+    // This is only a hint and the signal can be gone again by the time we do stuff with it.
+    const sigset_t pending = atomic_load(&task->signals.queue.pending, ATOMIC_ACQUIRE) |
+        atomic_load(&task->process->signals.shared.pending, ATOMIC_ACQUIRE);
+    return pending & set;
 }
 
 void signal_set_restore_mask(struct task* task, sigset_t mask) {

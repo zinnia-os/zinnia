@@ -5,6 +5,7 @@
 #include <fs/eventfd.h>
 #include <fs/pipe.h>
 #include <fs/poll.h>
+#include <fs/signalfd.h>
 #include <fs/timerfd.h>
 #include <fs/vfs.h>
 #include <lib/atomic.h>
@@ -1675,4 +1676,27 @@ struct syscall_ret sys_timerfd_settime(
     if (old && !usercopy_write(old, &previous, sizeof(previous)))
         ret.error = EFAULT;
     return ret;
+}
+
+struct syscall_ret sys_signalfd_create(const __user sigset_t* mask, int flags) {
+    struct syscall_ret ret = {};
+
+    if (flags & ~(__SFD_CLOEXEC | __SFD_NONBLOCK)) {
+        ret.error = EINVAL;
+        return ret;
+    }
+
+    sigset_t set = 0;
+    if (mask && !usercopy_read(&set, mask, sizeof(set))) {
+        ret.error = EFAULT;
+        return ret;
+    }
+
+    struct process* proc = self();
+    struct vfs_file* file;
+    ret.error = signalfd_create(set, flags, &proc->identity, &file);
+    if (ret.error)
+        return ret;
+
+    return install_file(proc, file, flags & __SFD_CLOEXEC);
 }
