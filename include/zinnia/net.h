@@ -7,6 +7,10 @@
 #include <zinnia/sockios.h>
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __IFNAMSIZ 16
 
 #define __IFF_UP        0x1
@@ -83,5 +87,9 @@ struct __rtentry {
     unsigned long rt_window;
     unsigned short rt_irtt;
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

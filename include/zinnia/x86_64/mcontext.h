@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __MC_TAG_X86_64_XSAVE       0x58534156
 #define __MC_TAG_X86_64_XSAVE_ALIGN 64
 
@@ -50,5 +54,9 @@ typedef struct __mcontext {
     __zn_u64 __pad;
     struct __mcontext_x86_64_fxsave_state mc_fpregs;
 } __mcontext_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -5,6 +5,10 @@
 
 #include <zinnia/ioctls.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define SIOCATMARK       __IO(0x89, 0x05)
 #define SIOCADDRT        __IO(0x89, 0x0B)
 #define SIOCDELRT        __IO(0x89, 0x0C)
@@ -24,5 +28,9 @@
 #define SIOCGIFINDEX     __IO(0x89, 0x33)
 #define SIOCPROTOPRIVATE __IO(0x89, 0xE0)
 #define SIOCDEVPRIVATE   __IO(0x89, 0xF0)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

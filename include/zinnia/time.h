@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef __zn_i64 __time_t;
 typedef __zn_i64 __suseconds_t;
 
@@ -46,5 +50,9 @@ struct __itimerspec {
 #define __TFD_TIMER_ABSTIME 1
 
 #define __TIMER_ABSTIME 1
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

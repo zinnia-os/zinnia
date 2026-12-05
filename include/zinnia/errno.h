@@ -3,6 +3,10 @@
 #ifndef __ZINNIA_ERRNO_H
 #define __ZINNIA_ERRNO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __EPERM           1
 #define __ENOENT          2
 #define __ESRCH           3
@@ -137,5 +141,9 @@
 #define __ENOTRECOVERABLE 131
 #define __ERFKILL         132
 #define __EHWPOISON       133
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

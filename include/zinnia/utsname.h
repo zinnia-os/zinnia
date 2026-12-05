@@ -3,6 +3,10 @@
 #ifndef __ZINNIA_UTSNAME_H
 #define __ZINNIA_UTSNAME_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct __utsname {
     char sysname[65];
     char nodename[65];
@@ -11,5 +15,9 @@ struct __utsname {
     char machine[65];
     char domainname[65];
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

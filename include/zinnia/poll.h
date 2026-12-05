@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __POLLIN     0x01
 #define __POLLOUT    0x02
 #define __POLLPRI    0x04
@@ -24,5 +28,9 @@ struct __pollfd {
     __zn_i16 events;
     __zn_i16 revents;
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

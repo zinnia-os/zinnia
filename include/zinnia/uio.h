@@ -6,9 +6,17 @@
 #include <zinnia/compiler.h>
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct __iovec {
     void __user* iov_base;
     __zn_size iov_len;
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

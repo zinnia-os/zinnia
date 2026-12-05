@@ -5,8 +5,16 @@
 
 #include <zinnia/fcntl.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __EFD_SEMAPHORE 1
 #define __EFD_CLOEXEC   __O_CLOEXEC
 #define __EFD_NONBLOCK  __O_NONBLOCK
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

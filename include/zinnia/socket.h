@@ -7,6 +7,10 @@
 #include <zinnia/types.h>
 #include <zinnia/uio.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef __zn_u32 __socklen_t;
 typedef __zn_u16 __sa_family_t;
 
@@ -160,5 +164,9 @@ struct __ucred {
 #define __SHUT_RD   1
 #define __SHUT_WR   2
 #define __SHUT_RDWR (__SHUT_RD | __SHUT_WR)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

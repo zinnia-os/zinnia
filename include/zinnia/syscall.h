@@ -3,6 +3,10 @@
 #ifndef __ZINNIA_SYSCALL_H
 #define __ZINNIA_SYSCALL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __NR_exit             0
 #define __NR_syslog           1
 #define __NR_getuname         2
@@ -148,5 +152,9 @@
 #define __NR_eventfd_create   142
 #define __NR_msync            143
 #define __NR_sysconf          144
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

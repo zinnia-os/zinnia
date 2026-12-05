@@ -6,6 +6,10 @@
 #include <zinnia/ioctls.h>
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __NCCS 32
 
 #define __VINTR    0
@@ -168,5 +172,9 @@ struct __winsize {
 #define TIOCPKT_IOCTL      64
 
 #define TIOCSER_TEMT 0x01
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __F_OK 0
 #define __X_OK 1
 #define __W_OK 2
@@ -84,5 +88,9 @@ struct __flock {
     __off_t l_len;
     __pid_t l_pid;
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

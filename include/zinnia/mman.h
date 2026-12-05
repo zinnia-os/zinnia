@@ -3,6 +3,10 @@
 #ifndef __ZINNIA_MMAN_H
 #define __ZINNIA_MMAN_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __PROT_NONE  0x00
 #define __PROT_READ  0x01
 #define __PROT_WRITE 0x02
@@ -18,5 +22,9 @@
 #define __MS_ASYNC      0x1
 #define __MS_INVALIDATE 0x2
 #define __MS_SYNC       0x4
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

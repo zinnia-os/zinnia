@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __MC_TAG_AARCH64_SVE 0x53564501
 
 struct __mcontext_aarch64_fpsimd_state {
@@ -31,5 +35,9 @@ typedef struct __mcontext {
     __zn_u64 __pad;
     struct __mcontext_aarch64_fpsimd_state mc_fpregs;
 } __mcontext_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

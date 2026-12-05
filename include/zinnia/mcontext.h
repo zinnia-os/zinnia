@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __MC_TAG_END 0
 
 struct __mcontext_tag {
@@ -12,6 +16,10 @@ struct __mcontext_tag {
     __zn_u32 size;
     __zn_u64 offset;
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #if defined(__x86_64__)
 #include <zinnia/x86_64/mcontext.h>

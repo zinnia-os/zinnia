@@ -8,6 +8,10 @@
 #include <zinnia/signal.h>
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __UC_SIGMASK (1 << 0)
 #define __UC_STACK   (1 << 1)
 #define __UC_CPU     (1 << 2)
@@ -22,5 +26,9 @@ typedef struct __ucontext {
     struct __stack uc_stack;
     __mcontext_t uc_mcontext;
 } __ucontext_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

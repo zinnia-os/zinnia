@@ -6,6 +6,10 @@
 #include <zinnia/time.h>
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __S_IFMT   0x0F000
 #define __S_IFBLK  0x06000
 #define __S_IFCHR  0x02000
@@ -51,5 +55,9 @@ struct __stat {
     __blksize_t st_blksize;
     __blkcnt_t st_blocks;
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

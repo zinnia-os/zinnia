@@ -3,6 +3,10 @@
 #ifndef __ZINNIA_IOCTLS_H
 #define __ZINNIA_IOCTLS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __IOC_VOID  0x00000000U
 #define __IOC_OUT   0x40000000U
 #define __IOC_IN    0x80000000U
@@ -25,5 +29,9 @@
 #define FIOCLEX  __IO('T', 0x51)
 #define FIOASYNC __IO('T', 0x52)
 #define FIOQSIZE __IO('T', 0x60)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

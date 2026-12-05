@@ -6,6 +6,10 @@
 #include <zinnia/time.h>
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __PRIO_PROCESS 0
 #define __PRIO_PGRP    1
 #define __PRIO_USER    2
@@ -51,5 +55,9 @@ struct __rusage {
     long ru_nvcsw;
     long ru_nivcsw;
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __ST_RDONLY   1
 #define __ST_NOSUID   2
 #define __ST_MANDLOCK 64
@@ -23,5 +27,9 @@ struct __statvfs {
     unsigned long f_namemax;
     char f_basetype[80];
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

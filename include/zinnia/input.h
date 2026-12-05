@@ -7,6 +7,10 @@
 #include <zinnia/time.h>
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct input_event {
     struct __timeval time;
     __zn_u16 type;
@@ -234,5 +238,9 @@ struct input_absinfo {
 #define EVIOCGRAB          __IOWINT('E', 0x90)
 #define EVIOCREVOKE        __IOWINT('E', 0x91)
 #define EVIOCSCLOCKID      __IOW('E', 0xA0, int)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

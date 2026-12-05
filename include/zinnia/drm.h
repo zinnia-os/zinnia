@@ -7,6 +7,10 @@
 #include <zinnia/ioctls.h>
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define DRM_BASE 'd'
 
 #define DRM_COMMAND_BASE 0x40
@@ -799,5 +803,9 @@ struct drm_mode_property_enum {
 #define DRM_FORMAT_YVU422               drm_fourcc_code('Y', 'V', '1', '6')
 #define DRM_FORMAT_YUV444               drm_fourcc_code('Y', 'U', '2', '4')
 #define DRM_FORMAT_YVU444               drm_fourcc_code('Y', 'V', '2', '4')
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

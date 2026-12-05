@@ -16,6 +16,10 @@
 #error "Unsupported architecture"
 #endif
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __SIGABRT   1
 #define __SIGALRM   2
 #define __SIGBUS    3
@@ -169,5 +173,9 @@ struct __signalfd_siginfo {
     __zn_u32 ssi_arch;
     __zn_u8 __pad[28];
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

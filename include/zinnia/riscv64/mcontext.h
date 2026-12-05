@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __MC_TAG_RISCV64_V 0x52564656
 
 struct __mcontext_riscv64_f_state {
@@ -36,5 +40,9 @@ typedef struct __mcontext {
     __zn_u64 mc_stval;
     union __mcontext_riscv64_fp_state mc_fpregs;
 } __mcontext_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

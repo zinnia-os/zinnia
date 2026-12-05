@@ -5,6 +5,10 @@
 
 #include <zinnia/ioctls.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define VT_AUTO    0
 #define VT_PROCESS 1
 
@@ -50,5 +54,9 @@ struct vt_stat {
 #define KDSETMODE __IOWINT('K', 10)
 
 typedef struct vt_mode vtmode_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __EPOLLIN        (1 << 0)
 #define __EPOLLOUT       (1 << 1)
 #define __EPOLLPRI       (1 << 2)
@@ -36,5 +40,9 @@ struct __epoll_event {
     __zn_u32 events;
     union __epoll_data data;
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

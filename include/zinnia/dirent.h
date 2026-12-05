@@ -5,6 +5,10 @@
 
 #include <zinnia/types.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __DT_UNKNOWN 0
 #define __DT_FIFO    1
 #define __DT_CHR     2
@@ -22,5 +26,9 @@ struct __dirent {
     __zn_u8 d_type;
     char d_name[256];
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
