@@ -14,6 +14,7 @@ config ACPI
 
 source "kernel/dev/block/Kconfig"
 source "kernel/dev/serial/Kconfig"
+source "kernel/dev/input/Kconfig"
 source "kernel/dev/pci/Kconfig"
 source "kernel/dev/video/Kconfig"
 

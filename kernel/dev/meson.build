@@ -5,6 +5,10 @@ subdir('serial')
 subdir('tty')
 subdir('video')
 
+if kconfig.get('CONFIG_INPUT', 'n') == 'y'
+    subdir('input')
+endif
+
 if kconfig.get('CONFIG_PCI', 'n') == 'y'
     subdir('pci')
 endif

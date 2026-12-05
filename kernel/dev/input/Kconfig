@@ -1,0 +1,9 @@
+menu "Input devices"
+
+config INPUT
+  bool "Input device support"
+  default y
+  help
+    Adds the evdev interface for input devices
+
+endmenu
