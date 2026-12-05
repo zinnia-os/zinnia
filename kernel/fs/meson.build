@@ -15,6 +15,7 @@ kernel_sources += files(
     'refs.c',
     'sysfs.c',
     'sysfs_devnum.c',
+    'timerfd.c',
     'tmpfs.c',
 )
 

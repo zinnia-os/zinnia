@@ -5,6 +5,7 @@
 #include <fs/eventfd.h>
 #include <fs/pipe.h>
 #include <fs/poll.h>
+#include <fs/timerfd.h>
 #include <fs/vfs.h>
 #include <lib/atomic.h>
 #include <lib/clock.h>
@@ -382,6 +383,18 @@ static struct syscall_ret do_sync(int fd, bool data_only) {
 
     ret.error = vfs_file_sync(file, data_only);
     vfs_file_unref(file);
+    return ret;
+}
+
+static struct syscall_ret install_file(struct process* proc, struct vfs_file* file, bool cloexec) {
+    struct syscall_ret ret = {};
+    int fd = -1;
+    // The fd table takes its own reference.
+    // Ours goes away whether that worked or not.
+    ret.error = process_fd_alloc(proc, file, cloexec, &fd);
+    vfs_file_unref(file);
+    if (!ret.error)
+        ret.value = fd;
     return ret;
 }
 
@@ -1439,12 +1452,7 @@ struct syscall_ret sys_eventfd_create(uint32_t initval, uint32_t flags) {
     if (ret.error)
         return ret;
 
-    int fd = -1;
-    ret.error = process_fd_alloc(proc, file, flags & __EFD_CLOEXEC, &fd);
-    vfs_file_unref(file);
-    if (!ret.error)
-        ret.value = fd;
-    return ret;
+    return install_file(proc, file, flags & __EFD_CLOEXEC);
 }
 
 struct syscall_ret sys_fadvise(int fd, off_t offset, off_t length, int advice) {
@@ -1480,12 +1488,7 @@ struct syscall_ret sys_epoll_create(int flags) {
     if (ret.error)
         return ret;
 
-    int fd = -1;
-    ret.error = process_fd_alloc(proc, file, flags & O_CLOEXEC, &fd);
-    vfs_file_unref(file);
-    if (!ret.error)
-        ret.value = fd;
-    return ret;
+    return install_file(proc, file, flags & O_CLOEXEC);
 }
 
 struct syscall_ret sys_epoll_ctl(int epfd, int op, int fd, const __user struct __epoll_event* event) {
@@ -1577,5 +1580,99 @@ struct syscall_ret sys_epoll_pwait(
     mem_free(events, count * sizeof(*events));
     if (!ret.error)
         ret.value = ready;
+    return ret;
+}
+
+static errno_t get_timerfd(int fd, struct vfs_file** out) {
+    struct vfs_file* file = process_fd_get(self(), fd);
+    if (!file)
+        return EBADF;
+    if (!file_is_timerfd(file)) {
+        vfs_file_unref(file);
+        return EINVAL;
+    }
+    *out = file;
+    return 0;
+}
+
+struct syscall_ret sys_timerfd_create(uintptr_t clock, int flags) {
+    struct syscall_ret ret = {};
+
+    if (flags & ~(__TFD_CLOEXEC | __TFD_NONBLOCK)) {
+        ret.error = EINVAL;
+        return ret;
+    }
+    if (!timer_clock_valid(clock)) {
+        ret.error = EINVAL;
+        return ret;
+    }
+
+    struct process* proc = self();
+    struct vfs_file* file;
+    // Absolute deadlines on a realtime timer are given in wall clock time.
+    ret.error = timerfd_create(clock_is_realtime(clock), flags, &proc->identity, &file);
+    if (ret.error)
+        return ret;
+
+    return install_file(proc, file, flags & __TFD_CLOEXEC);
+}
+
+struct syscall_ret sys_timerfd_gettime(int fd, __user struct __itimerspec* curr) {
+    struct syscall_ret ret = {};
+
+    struct vfs_file* file;
+    ret.error = get_timerfd(fd, &file);
+    if (ret.error)
+        return ret;
+
+    uint64_t value, interval;
+    timerfd_gettime(file, &value, &interval);
+    vfs_file_unref(file);
+
+    const struct __itimerspec spec = time_itimer_from_nano(value, interval);
+    if (!usercopy_write(curr, &spec, sizeof(spec)))
+        ret.error = EFAULT;
+    return ret;
+}
+
+struct syscall_ret sys_timerfd_settime(
+    int fd,
+    int flags,
+    const __user struct __itimerspec* new_value,
+    __user struct __itimerspec* old
+) {
+    struct syscall_ret ret = {};
+
+    if (flags & ~__TFD_TIMER_ABSTIME) {
+        ret.error = EINVAL;
+        return ret;
+    }
+
+    struct __itimerspec next;
+    if (!usercopy_read(&next, new_value, sizeof(next))) {
+        ret.error = EFAULT;
+        return ret;
+    }
+
+    uint64_t value, interval;
+
+    ret.error = time_to_nano(&next.it_value, &value);
+    if (!ret.error)
+        ret.error = time_to_nano(&next.it_interval, &interval);
+    if (ret.error)
+        return ret;
+
+    struct vfs_file* file;
+    ret.error = get_timerfd(fd, &file);
+    if (ret.error)
+        return ret;
+
+    uint64_t old_value, old_interval;
+    timerfd_settime(file, flags & __TFD_TIMER_ABSTIME, value, interval, &old_value, &old_interval);
+    vfs_file_unref(file);
+
+    const struct __itimerspec previous = time_itimer_from_nano(old_value, old_interval);
+    if (old && !usercopy_write(old, &previous, sizeof(previous)))
+        ret.error = EFAULT;
     return ret;
 }
