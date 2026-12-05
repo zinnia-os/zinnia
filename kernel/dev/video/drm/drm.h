@@ -59,4 +59,7 @@ struct drm_file {
 errno_t drm_dev_alloc(const struct drm_driver* driver, void* priv, struct drm_device** out);
 errno_t drm_dev_register(struct drm_device* dev);
 
+struct drm_mode_modeinfo drm_mode_synthesize_preferred(uint32_t width, uint32_t height);
+extern const struct drm_mode_modeinfo drm_dmt_modes[88];
+
 INIT_EXTERN(drm_stage);
