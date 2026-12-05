@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include <lib/atomic.h>
+#include <lib/endian.h>
+#include <lib/errno.h>
+#include <lib/initgraph.h>
+#include <lib/refcount.h>
+#include <lib/rwlock.h>
+#include <lib/spin.h>
+#include <lib/tailq.h>
+#include <lib/workqueue.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <zinnia/net.h>
+
+constexpr size_t IFNAMSIZ = __IFNAMSIZ;
+constexpr size_t ETH_ALEN = 6;
+constexpr size_t ETH_HLEN = 14;
+constexpr size_t ETH_DATA_LEN = 1500;
+constexpr size_t ETH_FRAME_LEN = ETH_HLEN + ETH_DATA_LEN;
+constexpr size_t NET_HEADROOM = 64;
+constexpr size_t MAC_ADDR_STRLEN = 18;
+
+enum eth_protocol : uint16_t {
+    ETH_P_ALL = __ETH_P_ALL,
+    ETH_P_IP = __ETH_P_IP,
+    ETH_P_ARP = __ETH_P_ARP,
+    ETH_P_IPV6 = __ETH_P_IPV6,
+};
+
+enum packet_type : uint8_t {
+    PACKET_HOST = __PACKET_HOST,
+    PACKET_BROADCAST = __PACKET_BROADCAST,
+    PACKET_MULTICAST = __PACKET_MULTICAST,
+    PACKET_OTHERHOST = __PACKET_OTHERHOST,
+    PACKET_OUTGOING = __PACKET_OUTGOING,
+};
+
+enum netif_flags : uint16_t {
+    IFF_UP = __IFF_UP,
+    IFF_BROADCAST = __IFF_BROADCAST,
+    IFF_LOOPBACK = __IFF_LOOPBACK,
+    IFF_RUNNING = __IFF_RUNNING,
+    IFF_MULTICAST = __IFF_MULTICAST,
+};
+
+struct mac_addr {
+    uint8_t bytes[ETH_ALEN];
+};
+
+static constexpr struct mac_addr MAC_ZERO = {};
+static constexpr struct mac_addr MAC_BROADCAST = {{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}};
+
+bool mac_addr_eq(const struct mac_addr* a, const struct mac_addr* b);
+bool mac_addr_is_multicast(const struct mac_addr* addr);
+void mac_addr_format(const struct mac_addr* addr, char buf[static MAC_ADDR_STRLEN]);
+
+struct netif;
+
+struct netbuf {
+    struct refcount rc;
+    struct netif* netif;
+    enum eth_protocol protocol;
+    uint8_t* data;
+    size_t len;
+    uint8_t* mac_hdr;
+    uint8_t* net_hdr;
+    size_t size;
+    tailq_link(struct netbuf) link;
+    uint8_t buf[];
+};
+
+errno_t netbuf_alloc(size_t headroom, size_t len, struct netbuf** out);
+void netbuf_ref(struct netbuf* nb);
+void netbuf_unref(struct netbuf* nb);
+size_t netbuf_headroom(const struct netbuf* nb);
+void* netbuf_push(struct netbuf* nb, size_t len);
+void* netbuf_pull(struct netbuf* nb, size_t len);
+void netbuf_trim(struct netbuf* nb, size_t len);
+
+struct netif_ops {
+    errno_t (*send)(struct netif* netif, struct netbuf* nb);
+};
+
+enum netif_stat : uint8_t {
+    NETIF_RX_BYTES,
+    NETIF_RX_PACKETS,
+    NETIF_RX_DROPPED,
+    NETIF_TX_BYTES,
+    NETIF_TX_PACKETS,
+    NETIF_TX_ERRORS,
+    NETIF_STAT_COUNT,
+};
+
+struct sys_node;
+
+struct netif {
+    struct refcount rc;
+    const struct netif_ops* ops;
+    void* priv;
+    struct mac_addr mac;
+    char name[IFNAMSIZ];
+    uint32_t index;
+    uint32_t mtu;
+    _Atomic(uint16_t) flags;
+    bool loopback;
+
+    struct spinlock rx_lock;
+    tailq_head(struct netbuf) rx_queue;
+    size_t rx_queued;
+    struct work rx_work;
+
+    _Atomic(uint64_t) stats[NETIF_STAT_COUNT];
+    struct sys_node* sys;
+
+    tailq_link(struct netif) link;
+};
+
+errno_t netif_alloc(const struct netif_ops* ops, void* priv, const struct mac_addr* mac, struct netif** out);
+errno_t netif_register(struct netif* netif);
+void netif_input(struct netif* netif, struct netbuf* nb);
+errno_t netif_output(struct netif* netif, struct netbuf* nb);
+
+void netif_ref(struct netif* netif);
+void netif_unref(struct netif* netif);
+
+INIT_EXTERN(net_stage);

@@ -1,6 +1,11 @@
 kernel_sources += files(
+    'ether.c',
+    'inet.c',
+    'loopback.c',
+    'netbuf.c',
+    'netif.c',
     'socket.c',
     'unix.c',
 )
 
-# TODO: netif, netbuf, loopback, inet, ipv4, icmp, arp, neigh, route, udp, raw, packet, tcp
+# TODO: ipv4, icmp, arp, neigh, route, udp, raw, packet, tcp
