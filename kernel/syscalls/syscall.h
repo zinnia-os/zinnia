@@ -17,4 +17,3 @@ struct syscall {
 void syscall_dispatch(arch_context_t* ctx);
 
 extern const struct syscall syscall_table[256];
-extern const char* const syscall_names[256];

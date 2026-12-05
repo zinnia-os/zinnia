@@ -5,8 +5,6 @@
 #include <lib/irq.h>
 #include <lib/panic.h>
 #include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/process.h>
 #include <lib/sched.h>
 #include <lib/signal.h>
 #include <lib/types.h>
@@ -19,37 +17,13 @@
 #define SYSCALL_DECLARE(name, num_args) extern void sys_##name(...);
 #include <syscalls/syscall_list.inc>
 #undef SYSCALL_DECLARE
-#undef SYSCALL_MISSING
 
 // Define all syscalls.
 const struct syscall syscall_table[256] = {
 #define SYSCALL_DECLARE(name, num_args) [__NR_##name] = {sys_##name, num_args},
-#define SYSCALL_MISSING(name, num_args)
 #include <syscalls/syscall_list.inc>
 #undef SYSCALL_DECLARE
-#undef SYSCALL_MISSING
 };
-
-// Give all syscalls names.
-const char* const syscall_names[256] = {
-#define SYSCALL_DECLARE(name, num_args) [__NR_##name] = #name,
-#define SYSCALL_MISSING(name, num_args) [__NR_##name] = #name,
-#include <syscalls/syscall_list.inc>
-#undef SYSCALL_DECLARE
-#undef SYSCALL_MISSING
-};
-
-static void warn_unimplemented(size_t num) {
-    const char* name = num < countof(syscall_names) && syscall_names[num] ? syscall_names[num] : "(unknown)";
-    struct task* task = percpu_get()->sched.current;
-    log_warn(
-        "syscall: \"%s\" (%zu) is not implemented, called by \"%s\" (pid %d)\n",
-        name,
-        num,
-        task->name,
-        task->process ? task->process->pid : 0
-    );
-}
 
 static void syscall_do_signals(arch_context_t* ctx, const arch_syscall_restart_t* restart, errno_t error) {
     struct task* task = percpu_get()->sched.current;
@@ -65,7 +39,6 @@ void syscall_dispatch(arch_context_t* ctx) {
     irq_set_state(true);
 
     if (__unlikely(num >= countof(syscall_table) || syscall_table[num].func == nullptr)) {
-        warn_unimplemented(num);
         ctx->ARCH_CTX_RET1 = ENOSYS;
         syscall_do_signals(ctx, &restart, ENOSYS);
         irq_set_state(false);

@@ -6,10 +6,6 @@
 #define SYSCALL_DECLARE(name, num_args) static_assert(num_args >= -1 && num_args <= 6);
 #endif
 
-#ifndef SYSCALL_MISSING
-#define SYSCALL_MISSING(name, num_args) static_assert(num_args >= -1 && num_args <= 6);
-#endif
-
 SYSCALL_DECLARE(exit, 1)
 SYSCALL_DECLARE(syslog, 3)
 SYSCALL_DECLARE(getuname, 1)
