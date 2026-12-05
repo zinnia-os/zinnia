@@ -24,6 +24,8 @@ constexpr size_t UNIX_AUTOBIND_DIGITS = 5;
 
 enum unix_state : uint8_t {
     UNIX_IDLE,
+    UNIX_CONNECTING,
+    UNIX_LISTENING,
     UNIX_CONNECTED,
     UNIX_CLOSED,
 };
@@ -64,6 +66,11 @@ struct unix_sock {
 
     tailq_head(struct unix_record) records;
     size_t queued;
+
+    tailq_head(struct unix_sock) backlog;
+    tailq_link(struct unix_sock) backlog_link;
+    size_t backlog_len;
+    size_t backlog_limit;
 
     struct poll_event read_event;
     struct poll_event write_event;
@@ -268,6 +275,7 @@ static errno_t unix_new(enum sock_type type, int protocol, struct socket** out) 
     mutex_init(&us->lock);
     us->state = UNIX_IDLE;
     tailq_init(&us->records);
+    tailq_init(&us->backlog);
     tailq_init(&us->waiters);
     poll_event_init(&us->read_event);
     poll_event_init(&us->write_event);
@@ -439,6 +447,145 @@ static errno_t unix_bind(struct socket* sock, const struct __sockaddr_storage* a
     return status;
 }
 
+static errno_t unix_listen(struct socket* sock, int backlog) {
+    struct unix_sock* us = unix_of(sock);
+    if (!connection_oriented(sock))
+        return EOPNOTSUPP;
+
+    errno_t status = 0;
+    mutex_lock(&us->lock);
+    if (!us->bound || (us->state != UNIX_IDLE && us->state != UNIX_LISTENING)) {
+        status = EINVAL;
+    } else {
+        us->state = UNIX_LISTENING;
+        us->backlog_limit = MIN((size_t)MAX(backlog, 1), (size_t)__SOMAXCONN);
+    }
+    mutex_unlock(&us->lock);
+    return status;
+}
+
+static errno_t unix_accept(struct socket* sock, bool nonblock, struct socket** out) {
+    struct unix_sock* us = unix_of(sock);
+    uint64_t storage;
+    const uint64_t* deadline = socket_deadline(sock, false, &storage);
+
+    struct poll_table table;
+    poll_table_init(&table);
+    poll_wait(&table, &us->read_event);
+
+    errno_t status = 0;
+    struct unix_sock* conn = nullptr;
+    mutex_lock(&us->lock);
+    while (true) {
+        if (us->state != UNIX_LISTENING) {
+            status = EINVAL;
+            break;
+        }
+        conn = tailq_first(&us->backlog);
+        if (conn) {
+            tailq_remove(&us->backlog, conn, backlog_link);
+            us->backlog_len--;
+            break;
+        }
+        if (nonblock) {
+            status = EAGAIN;
+            break;
+        }
+        status = socket_wait(&table, &us->lock, deadline);
+        if (status)
+            break;
+    }
+    mutex_unlock(&us->lock);
+    poll_table_fini(&table);
+
+    if (status)
+        return status;
+    *out = conn->sock;
+    return 0;
+}
+
+static errno_t backlog_add(struct unix_sock* listener, struct unix_sock* end) {
+    errno_t status = 0;
+    mutex_lock(&listener->lock);
+    if (listener->state != UNIX_LISTENING || listener->backlog_len >= listener->backlog_limit) {
+        status = ECONNREFUSED;
+    } else {
+        end->bound = true;
+        end->addr = listener->addr;
+        tailq_insert_tail(&listener->backlog, end, backlog_link);
+        listener->backlog_len++;
+    }
+    mutex_unlock(&listener->lock);
+    return status;
+}
+
+static errno_t connect_stream(struct socket* sock, struct socket* target) {
+    struct unix_sock* us = unix_of(sock);
+    struct unix_sock* listener = unix_of(target);
+
+    errno_t status = 0;
+    mutex_lock(&us->lock);
+    switch (us->state) {
+    case UNIX_IDLE:
+        us->state = UNIX_CONNECTING;
+        break;
+    case UNIX_CONNECTING:
+        status = EALREADY;
+        break;
+    case UNIX_CONNECTED:
+        status = EISCONN;
+        break;
+    default:
+        status = EINVAL;
+        break;
+    }
+    mutex_unlock(&us->lock);
+
+    if (status)
+        return status;
+
+    struct socket* server;
+    status = unix_new(sock->type, sock->protocol, &server);
+    if (status) {
+        mutex_lock(&us->lock);
+        us->state = UNIX_IDLE;
+        mutex_unlock(&us->lock);
+        return status;
+    }
+
+    struct unix_sock* end = unix_of(server);
+    socket_ref(sock);
+    end->peer = sock;
+    end->state = UNIX_CONNECTED;
+
+    socket_ref(server);
+    mutex_lock(&us->lock);
+    us->peer = server;
+    us->peer_closed = false;
+    mutex_unlock(&us->lock);
+
+    status = backlog_add(listener, end);
+
+    mutex_lock(&us->lock);
+    if (status) {
+        us->peer = nullptr;
+        us->state = UNIX_IDLE;
+    } else {
+        us->state = UNIX_CONNECTED;
+    }
+    mutex_unlock(&us->lock);
+
+    if (status) {
+        socket_unref(server);
+        socket_release(server);
+        return status;
+    }
+
+    poll_event_notify(&listener->read_event);
+    poll_event_notify(&us->write_event);
+    return 0;
+}
+
 static errno_t unix_connect(struct socket* sock, const struct __sockaddr_storage* addr, size_t len, bool nonblock) {
     struct unix_sock* us = unix_of(sock);
     struct socket* target;
@@ -447,9 +594,9 @@ static errno_t unix_connect(struct socket* sock, const struct __sockaddr_storage
         return status;
 
     if (connection_oriented(sock)) {
-        // TODO: Connect stream and seqpacket sockets through a listening socket.
+        status = connect_stream(sock, target);
         socket_unref(target);
-        return EOPNOTSUPP;
+        return status;
     }
 
     // Connecting a datagram socket just sets its default destination.
@@ -1024,7 +1171,10 @@ static enum poll_flags unix_poll(struct socket* sock, enum poll_flags events, st
     struct socket* peer = nullptr;
 
     mutex_lock(&us->lock);
-    if (poll_data_locked(sock, us, &revents)) {
+    if (us->state == UNIX_LISTENING) {
+        if (!tailq_empty(&us->backlog))
+            revents |= POLLIN | POLLRDNORM;
+    } else if (poll_data_locked(sock, us, &revents)) {
         peer = us->peer;
         socket_ref(peer);
     }
@@ -1058,6 +1208,9 @@ static void unix_close(struct socket* sock) {
     us->node = nullptr;
     const bool abstract = us->abstract;
     us->abstract = false;
+    struct unix_sock* pending = tailq_first(&us->backlog);
+    tailq_init(&us->backlog);
+    us->backlog_len = 0;
     struct unix_record* records = tailq_first(&us->records);
     tailq_init(&us->records);
     us->queued = 0;
@@ -1079,6 +1232,11 @@ static void unix_close(struct socket* sock) {
         mutex_unlock(&abstract_lock);
     }
 
+    while (pending) {
+        struct unix_sock* next = tailq_next(pending, backlog_link);
+        socket_release(pending->sock);
+        pending = next;
+    }
     while (records) {
         struct unix_record* next = tailq_next(records, link);
         record_free(records);
@@ -1109,9 +1267,11 @@ static void unix_destroy(struct socket* sock) {
     mem_free(unix_of(sock), sizeof(struct unix_sock));
 }
 
-// TODO: Add listen, accept and the SO_PASSCRED and SO_PEERCRED options.
+// TODO: Add the SO_PASSCRED and SO_PEERCRED options.
 static const struct socket_ops unix_ops = {
     .bind = unix_bind,
+    .listen = unix_listen,
+    .accept = unix_accept,
     .connect = unix_connect,
     .disconnect = unix_disconnect,
     .sendmsg = unix_sendmsg,
