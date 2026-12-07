@@ -157,12 +157,19 @@ void vfs_entry_replace_children(struct vfs_entry* dst, struct vfs_entry* src);
 void vfs_entry_prune(struct vfs_entry* entry);
 
 // A mount point.
+struct sys_node;
+
 struct vfs_mount {
     struct refcount rc;
     enum mount_flags flags;
     struct vfs_entry* root;
     struct vfs_path mount_point;
     bool has_mount_point;
+    const char* fstype;
+    char* source;
+    uint32_t id;
+    struct sys_node* sys;
+    tailq_link(struct vfs_mount) list_link;
 };
 
 void vfs_mount_ref(struct vfs_mount* mount);
@@ -174,6 +181,7 @@ errno_t vfs_unmount(struct vfs_mount* mount);
 
 // Allocates a new mount with `root` as its root entry. Takes a new reference to `root`.
 errno_t vfs_mount_new(enum mount_flags flags, struct vfs_entry* root, struct vfs_mount** out);
+errno_t vfs_mount_set_source(struct vfs_mount* mount, const char* source);
 
 // Attaches `mount` on top of the entry referenced by `at`.
 errno_t vfs_path_mount(struct vfs_path at, struct vfs_mount* mount);

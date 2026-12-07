@@ -227,6 +227,8 @@ void vfs_mount_unref(struct vfs_mount* mount) {
     if (mount->has_mount_point)
         vfs_path_drop(mount->mount_point);
     vfs_entry_unref(mount->root);
+    if (mount->source)
+        mem_free(mount->source, strlen(mount->source) + 1);
     mem_free(mount, sizeof(*mount));
 }
 

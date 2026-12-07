@@ -1371,7 +1371,10 @@ struct syscall_ret sys_mount(
     struct vfs_mount* mount;
     ret.error = vfs_mount(ktype, flags, kdata, &mount);
     if (!ret.error) {
-        ret.error = vfs_path_mount(target, mount);
+        if (kdata)
+            ret.error = vfs_mount_set_source(mount, kdata);
+        if (!ret.error)
+            ret.error = vfs_path_mount(target, mount);
         if (ret.error)
             vfs_unmount(mount);
         vfs_mount_unref(mount);
