@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/atomic.h>
+#include <core/clock.h>
+#include <core/console.h>
+#include <core/percpu.h>
+#include <core/utils.h>
 #include <dev/tty/tty.h>
 #include <fs/sysfs.h>
-#include <lib/assert.h>
-#include <lib/atomic.h>
-#include <lib/clock.h>
-#include <lib/console.h>
-#include <lib/percpu.h>
-#include <lib/process.h>
-#include <lib/sched.h>
-#include <lib/signal.h>
-#include <lib/utils.h>
 #include <mem/usercopy.h>
+#include <proc/process.h>
+#include <proc/sched.h>
+#include <proc/signal.h>
 #include <string.h>
 #include <zinnia/termios.h>
 

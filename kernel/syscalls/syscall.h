@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/sched.h>
+#include <proc/sched.h>
 
 struct syscall_ret {
     uintptr_t value;

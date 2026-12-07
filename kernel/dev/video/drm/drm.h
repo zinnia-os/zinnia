@@ -2,11 +2,11 @@
 
 #pragma once
 
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/initgraph.h>
 #include <dev/char/chardev.h>
-#include <lib/atomic.h>
-#include <lib/errno.h>
-#include <lib/initgraph.h>
-#include <lib/mutex.h>
+#include <sync/mutex.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <zinnia/drm.h>

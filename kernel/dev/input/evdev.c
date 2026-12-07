@@ -2,14 +2,14 @@
 
 #define LOG_FMT(fmt) "input: " fmt
 
+#include <core/assert.h>
+#include <core/atomic.h>
+#include <core/clock.h>
+#include <core/print.h>
+#include <core/time.h>
+#include <core/utils.h>
 #include <dev/input/input.h>
 #include <fs/sysfs.h>
-#include <lib/assert.h>
-#include <lib/atomic.h>
-#include <lib/clock.h>
-#include <lib/print.h>
-#include <lib/time.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <string.h>

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/assert.h>
-#include <lib/atomic.h>
-#include <lib/compiler.h>
-#include <lib/initgraph.h>
-#include <lib/panic.h>
-#include <lib/print.h>
-#include <lib/spin.h>
+#include <core/assert.h>
+#include <core/atomic.h>
+#include <core/compiler.h>
+#include <core/initgraph.h>
+#include <core/panic.h>
+#include <core/print.h>
 #include <mem/alloc.h>
 #include <mem/layout.h>
 #include <mem/page.h>
+#include <sync/spin.h>
 #include <stdint.h>
 
 static errno_t (*alloc_fn)(size_t num_pages, enum alloc_flags flags, phys_t* out);

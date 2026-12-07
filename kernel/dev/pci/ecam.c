@@ -2,9 +2,9 @@
 
 #define LOG_FMT(fmt) "pci: " fmt
 
+#include <core/print.h>
+#include <core/utils.h>
 #include <dev/pci/pci.h>
-#include <lib/print.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/mmio.h>
 #include <mem/page.h>

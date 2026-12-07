@@ -2,8 +2,8 @@
 
 #pragma once
 
-#include <lib/errno.h>
-#include <lib/types.h>
+#include <core/errno.h>
+#include <core/types.h>
 #include <stddef.h>
 #include <stdint.h>
 

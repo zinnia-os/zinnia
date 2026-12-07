@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
 #include <dev/char/chardev.h>
 #include <fs/ident.h>
 #include <fs/vfs.h>
-#include <lib/assert.h>
 
 static struct vfs_mount* dev_mount;
 

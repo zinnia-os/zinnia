@@ -2,10 +2,10 @@
 
 #pragma once
 
+#include <core/errno.h>
+#include <core/tailq.h>
 #include <dev/block/blockdev.h>
-#include <lib/errno.h>
-#include <lib/mutex.h>
-#include <lib/tailq.h>
+#include <sync/mutex.h>
 #include <stddef.h>
 #include <stdint.h>
 

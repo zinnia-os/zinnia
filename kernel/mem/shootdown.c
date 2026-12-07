@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/atomic.h>
-#include <lib/cpu.h>
-#include <lib/irq.h>
-#include <lib/percpu.h>
+#include <core/atomic.h>
+#include <core/cpu.h>
+#include <core/irq.h>
+#include <core/percpu.h>
 #include <mem/pmap.h>
 
 [[__percpu]]

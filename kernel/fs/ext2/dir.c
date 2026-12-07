@@ -2,10 +2,10 @@
 
 #define LOG_FMT(fmt) "ext2: " fmt
 
+#include <core/endian.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <fs/ext2/ext2.h>
-#include <lib/endian.h>
-#include <lib/print.h>
-#include <lib/utils.h>
 #include <string.h>
 
 constexpr size_t DIRENT_HEADER = sizeof(struct ext2_dir_entry);

@@ -2,9 +2,9 @@
 
 #define LOG_FMT(fmt) "drm: " fmt
 
+#include <core/print.h>
+#include <core/utils.h>
 #include <dev/video/drm/private.h>
-#include <lib/print.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <stdcountof.h>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/utils.h>
+#include <core/utils.h>
 #include <mem/alloc.h>
 #include <mem/mmio.h>
 #include <mem/page.h>

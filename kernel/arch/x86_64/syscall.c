@@ -2,9 +2,9 @@
 
 #include <arch/x86_64/defs.h>
 #include <arch/x86_64/gdt.h>
-#include <lib/compiler.h>
-#include <lib/percpu.h>
-#include <lib/sched.h>
+#include <core/compiler.h>
+#include <core/percpu.h>
+#include <proc/sched.h>
 #include <syscalls/syscall.h>
 #include <stddef.h>
 

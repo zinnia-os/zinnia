@@ -12,7 +12,7 @@ config MODULES
 source "kernel/arch/$(ARCH)/Kconfig"
 source "kernel/boot/Kconfig"
 source "kernel/mem/Kconfig"
-source "kernel/lib/Kconfig"
+source "kernel/proc/Kconfig"
 source "kernel/dev/Kconfig"
 source "kernel/fs/Kconfig"
 source "kernel/net/Kconfig"

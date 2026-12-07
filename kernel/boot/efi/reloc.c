@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <boot/efi/efi.h>
-#include <lib/elf.h>
+#include <core/elf.h>
 #include <stddef.h>
 #include <stdint.h>
 

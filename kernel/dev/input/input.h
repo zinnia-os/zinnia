@@ -2,12 +2,12 @@
 
 #pragma once
 
+#include <core/initgraph.h>
+#include <core/tailq.h>
+#include <core/types.h>
 #include <dev/char/chardev.h>
 #include <fs/poll.h>
-#include <lib/initgraph.h>
-#include <lib/mutex.h>
-#include <lib/tailq.h>
-#include <lib/types.h>
+#include <sync/mutex.h>
 #include <stdint.h>
 #include <zinnia/input.h>
 

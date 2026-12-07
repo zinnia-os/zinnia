@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/random.h>
+#include <core/utils.h>
 #include <dev/char/chardev.h>
-#include <lib/assert.h>
-#include <lib/random.h>
-#include <lib/utils.h>
 
 constexpr size_t MEMFILE_CHUNK = 64;
 

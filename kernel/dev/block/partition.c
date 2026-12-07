@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
 #include <dev/block/blockdev.h>
-#include <lib/atomic.h>
 #include <mem/alloc.h>
 #include <stdint.h>
 

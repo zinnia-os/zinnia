@@ -2,15 +2,15 @@
 
 #pragma once
 
+#include <core/radix.h>
+#include <core/utils.h>
 #include <dev/block/blockdev.h>
 #include <dev/block/buf.h>
 #include <fs/vfs.h>
-#include <lib/condvar.h>
-#include <lib/mutex.h>
-#include <lib/radix.h>
-#include <lib/rwlock.h>
-#include <lib/utils.h>
 #include <mem/vmo.h>
+#include <sync/condvar.h>
+#include <sync/mutex.h>
+#include <sync/rwlock.h>
 #include <stddef.h>
 #include <stdint.h>
 

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/errno.h>
-#include <lib/spin.h>
+#include <core/errno.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/pmap.h>
 #include <mem/vma.h>
+#include <sync/spin.h>
 #include <config.h>
 
 // TODO: For now, we assume that we can do generic PTE lookups on every arch that has a MMU.

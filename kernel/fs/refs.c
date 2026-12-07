@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/clock.h>
 #include <fs/epoll.h>
 #include <fs/private.h>
 #include <fs/sysfs.h>
 #include <fs/vfs.h>
-#include <lib/assert.h>
-#include <lib/clock.h>
 #include <mem/alloc.h>
 #include <string.h>
 

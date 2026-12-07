@@ -2,16 +2,16 @@
 
 #define LOG_FMT(fmt) "fdt: " fmt
 
+#include <core/cmdline.h>
+#include <core/init.h>
+#include <core/print.h>
+#include <core/vec.h>
 #include <dev/dt/fdt.h>
-#include <lib/cmdline.h>
-#include <lib/init.h>
-#include <lib/print.h>
-#include <lib/spin.h>
-#include <lib/vec.h>
 #include <mem/alloc.h>
 #include <mem/mmio.h>
 #include <mem/page.h>
 #include <mem/pmap.h>
+#include <sync/spin.h>
 #include <config.h>
 #include <string.h>
 

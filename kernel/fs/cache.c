@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/tunable.h>
 #include <fs/private.h>
 #include <fs/vfs.h>
-#include <lib/tunable.h>
 #include <mem/alloc.h>
 #include <string.h>
 

@@ -2,14 +2,14 @@
 
 #define LOG_FMT(fmt) "nvme: " fmt
 
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/irq.h>
+#include <core/module.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <dev/block/nvme/nvme.h>
 #include <dev/pci/pci.h>
-#include <lib/atomic.h>
-#include <lib/errno.h>
-#include <lib/irq.h>
-#include <lib/module.h>
-#include <lib/print.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/pmap.h>

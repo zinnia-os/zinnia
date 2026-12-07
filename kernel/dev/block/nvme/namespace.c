@@ -2,10 +2,10 @@
 
 #define LOG_FMT(fmt) "nvme: " fmt
 
+#include <core/clock.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <dev/block/nvme/nvme.h>
-#include <lib/clock.h>
-#include <lib/print.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <stdckdint.h>
 

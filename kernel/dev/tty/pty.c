@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/atomic.h>
+#include <core/print.h>
+#include <core/tunable.h>
 #include <dev/tty/tty.h>
 #include <fs/sysfs.h>
-#include <lib/assert.h>
-#include <lib/atomic.h>
-#include <lib/print.h>
-#include <lib/signal.h>
-#include <lib/tunable.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
+#include <proc/signal.h>
 #include <zinnia/termios.h>
 
 static _Atomic(uint64_t) pty_buffer_size = 0x1000;

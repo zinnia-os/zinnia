@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/atomic.h>
-#include <lib/irq.h>
-#include <lib/panic.h>
-#include <lib/percpu.h>
-#include <lib/process.h>
-#include <lib/sched.h>
-#include <lib/signal.h>
-#include <lib/time.h>
+#include <core/atomic.h>
+#include <core/irq.h>
+#include <core/panic.h>
+#include <core/percpu.h>
+#include <core/time.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <mem/vma.h>
+#include <proc/process.h>
+#include <proc/sched.h>
+#include <proc/signal.h>
 #include <syscalls/private.h>
 #include <syscalls/syscall.h>
 #include <string.h>

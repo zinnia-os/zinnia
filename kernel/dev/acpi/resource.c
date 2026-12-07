@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/irq.h>
 #include <dev/acpi/acpi.h>
-#include <lib/irq.h>
 #include <string.h>
 #include <uacpi/namespace.h>
 #include <uacpi/resources.h>

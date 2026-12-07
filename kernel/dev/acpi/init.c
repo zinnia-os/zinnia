@@ -2,16 +2,16 @@
 
 #define LOG_FMT(fmt) "acpi: " fmt
 
+#include <core/cmdline.h>
+#include <core/irq.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/types.h>
+#include <core/workqueue.h>
 #include <dev/acpi/acpi.h>
 #include <dev/pci/pci.h>
-#include <lib/cmdline.h>
-#include <lib/irq.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/sched.h>
-#include <lib/types.h>
-#include <lib/workqueue.h>
 #include <mem/alloc.h>
+#include <proc/sched.h>
 #include <uacpi/event.h>
 #include <uacpi/sleep.h>
 #include <uacpi/status.h>

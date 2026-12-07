@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/compiler.h>
+#include <core/compiler.h>
 #include <mem/mmio.h>
 #include <stddef.h>
 #include <stdint.h>

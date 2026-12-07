@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/clock.h>
+#include <core/cmdline.h>
+#include <core/initgraph.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <dev/acpi/acpi.h>
-#include <lib/assert.h>
-#include <lib/clock.h>
-#include <lib/cmdline.h>
-#include <lib/initgraph.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/utils.h>
 #include <mem/mmio.h>
 #include <mem/pmap.h>
 #include <mem/vma.h>

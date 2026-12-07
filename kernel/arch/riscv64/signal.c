@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/errno.h>
-#include <lib/sched.h>
+#include <core/errno.h>
+#include <proc/sched.h>
 #include <stddef.h>
 #include <zinnia/ucontext.h>
 

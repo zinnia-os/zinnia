@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/elf.h>
+#include <core/elf.h>
 
 #define ARCH_ELF_BITS    64
 #define ARCH_ELF_DATA    ELFDATA2LSB

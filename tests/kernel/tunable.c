@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/atomic.h>
-#include <lib/ktest.h>
-#include <lib/tunable.h>
+#include <core/atomic.h>
+#include <core/ktest.h>
+#include <core/tunable.h>
 
 static _Atomic(uint16_t) test_ranged = 10;
 static _Atomic(int16_t) test_signed_ranged = 0;

@@ -4,9 +4,9 @@
 #include <arch/x86_64/defs.h>
 #include <arch/x86_64/percpu.h>
 #include <arch/x86_64/pmap.h>
-#include <lib/irq.h>
-#include <lib/percpu.h>
-#include <lib/types.h>
+#include <core/irq.h>
+#include <core/percpu.h>
+#include <core/types.h>
 #include <mem/pmap.h>
 
 void arch_pte_shootdown_kick(struct percpu* cpu) {

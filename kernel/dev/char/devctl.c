@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/atomic.h>
+#include <core/print.h>
+#include <core/tailq.h>
 #include <dev/char/chardev.h>
 #include <dev/char/devctl.h>
 #include <fs/poll.h>
-#include <lib/assert.h>
-#include <lib/atomic.h>
-#include <lib/mutex.h>
-#include <lib/print.h>
-#include <lib/tailq.h>
 #include <mem/alloc.h>
+#include <sync/mutex.h>
 #include <string.h>
 
 constexpr size_t DEVCTL_QUEUE_CAPACITY = 256;

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/atomic.h>
-#include <lib/clock.h>
-#include <lib/mutex.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/sched.h>
-#include <lib/signal.h>
-#include <lib/time.h>
-#include <lib/utils.h>
+#include <core/atomic.h>
+#include <core/clock.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/time.h>
+#include <core/utils.h>
 #include <mem/alloc.h>
 #include <net/socket.h>
+#include <proc/sched.h>
+#include <proc/signal.h>
+#include <sync/mutex.h>
 #include <stdckdint.h>
 #include <string.h>
 #include <zinnia/time.h>

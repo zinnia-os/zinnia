@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/compiler.h>
-#include <lib/errno.h>
-#include <lib/iovec.h>
+#include <core/compiler.h>
+#include <core/errno.h>
+#include <core/iovec.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <syscalls/private.h>

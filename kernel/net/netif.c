@@ -2,14 +2,14 @@
 
 #define LOG_FMT(fmt) "net: " fmt
 
+#include <core/assert.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <fs/sysfs.h>
-#include <lib/assert.h>
-#include <lib/print.h>
-#include <lib/sched.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <net/net.h>
 #include <net/private.h>
+#include <proc/sched.h>
 #include <stdcountof.h>
 #include <string.h>
 

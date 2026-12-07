@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
+#include <core/percpu.h>
 #include <fs/poll.h>
 #include <fs/signalfd.h>
 #include <fs/vfs.h>
-#include <lib/atomic.h>
-#include <lib/percpu.h>
-#include <lib/process.h>
-#include <lib/sched.h>
-#include <lib/signal.h>
 #include <mem/alloc.h>
+#include <proc/process.h>
+#include <proc/sched.h>
+#include <proc/signal.h>
 
 struct signalfd {
     sigset_t mask;

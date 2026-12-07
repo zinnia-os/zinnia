@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <boot/loader/loader.h>
-#include <lib/elf.h>
+#include <core/elf.h>
 #include <string.h>
 
 static bool in_image(const struct kernel_image* image, uint64_t vaddr, uint64_t len) {

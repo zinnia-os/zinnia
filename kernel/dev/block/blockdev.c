@@ -2,14 +2,14 @@
 
 #define LOG_FMT(fmt) "block: " fmt
 
+#include <core/initgraph.h>
+#include <core/print.h>
+#include <core/tailq.h>
+#include <core/utils.h>
+#include <core/vec.h>
 #include <dev/block/blockdev.h>
 #include <dev/char/chardev.h>
 #include <fs/sysfs.h>
-#include <lib/initgraph.h>
-#include <lib/print.h>
-#include <lib/tailq.h>
-#include <lib/utils.h>
-#include <lib/vec.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/usercopy.h>

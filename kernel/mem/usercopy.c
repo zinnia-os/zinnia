@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/percpu.h>
+#include <core/percpu.h>
 #include <mem/layout.h>
 #include <mem/usercopy.h>
 

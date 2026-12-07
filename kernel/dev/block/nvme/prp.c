@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/utils.h>
 #include <dev/block/nvme/nvme.h>
-#include <lib/utils.h>
 #include <mem/page.h>
 
 static size_t count_pages(struct dma_map* map, size_t page_size) {

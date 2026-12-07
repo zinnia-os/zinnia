@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/percpu.h>
+#include <core/percpu.h>
 #include <stddef.h>
 
 static inline void arch_sched_preempt_disable() {

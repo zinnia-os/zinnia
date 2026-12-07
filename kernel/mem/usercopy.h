@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/compiler.h>
+#include <core/compiler.h>
 #include <stddef.h>
 
 struct usercopy_region {

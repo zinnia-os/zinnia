@@ -3,9 +3,9 @@
 #pragma once
 
 #include <boot/boot.h>
-#include <lib/errno.h>
-#include <lib/initgraph.h>
-#include <lib/types.h>
+#include <core/errno.h>
+#include <core/initgraph.h>
+#include <core/types.h>
 #include <stddef.h>
 
 enum alloc_flags {

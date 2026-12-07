@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/utils.h>
 #include <dev/block/blockdev.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 

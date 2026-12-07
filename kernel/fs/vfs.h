@@ -2,23 +2,23 @@
 
 #pragma once
 
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/initgraph.h>
+#include <core/iovec.h>
+#include <core/refcount.h>
+#include <core/tailq.h>
+#include <core/time.h>
+#include <core/types.h>
+#include <core/vec.h>
 #include <fs/ident.h>
 #include <fs/poll.h>
-#include <lib/atomic.h>
-#include <lib/epoch.h>
-#include <lib/errno.h>
-#include <lib/initgraph.h>
-#include <lib/iovec.h>
-#include <lib/mutex.h>
-#include <lib/refcount.h>
-#include <lib/spin.h>
-#include <lib/tailq.h>
-#include <lib/time.h>
-#include <lib/types.h>
-#include <lib/vec.h>
 #include <mem/mman.h>
 #include <mem/vma.h>
 #include <mem/vmo.h>
+#include <sync/epoch.h>
+#include <sync/mutex.h>
+#include <sync/spin.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <zinnia/dirent.h>

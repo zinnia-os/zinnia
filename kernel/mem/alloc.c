@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/assert.h>
-#include <lib/atomic.h>
-#include <lib/compiler.h>
-#include <lib/cpu.h>
-#include <lib/mutex.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/tailq.h>
-#include <lib/time.h>
-#include <lib/timer.h>
-#include <lib/utils.h>
-#include <lib/workqueue.h>
+#include <core/assert.h>
+#include <core/atomic.h>
+#include <core/compiler.h>
+#include <core/cpu.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/tailq.h>
+#include <core/time.h>
+#include <core/timer.h>
+#include <core/utils.h>
+#include <core/workqueue.h>
 #include <mem/alloc.h>
 #include <mem/layout.h>
 #include <mem/page.h>
+#include <sync/mutex.h>
 #include <stdcountof.h>
 #include <stdint.h>
 #include <string.h>

@@ -5,7 +5,7 @@
 #include <arch/x86_64/gdt.h>
 #include <arch/x86_64/percpu.h>
 #include <arch/x86_64/tss.h>
-#include <lib/percpu.h>
+#include <core/percpu.h>
 #include <stddef.h>
 #include <string.h>
 

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <arch/riscv64/defs.h>
-#include <lib/assert.h>
-#include <lib/compiler.h>
-#include <lib/panic.h>
-#include <lib/sched.h>
+#include <core/assert.h>
+#include <core/compiler.h>
+#include <core/panic.h>
+#include <proc/sched.h>
 #include <stddef.h>
 #include <string.h>
 

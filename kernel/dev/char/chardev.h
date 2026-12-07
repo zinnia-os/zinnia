@@ -2,11 +2,11 @@
 
 #pragma once
 
+#include <core/errno.h>
+#include <core/initgraph.h>
+#include <core/refcount.h>
+#include <core/types.h>
 #include <fs/vfs.h>
-#include <lib/errno.h>
-#include <lib/initgraph.h>
-#include <lib/refcount.h>
-#include <lib/types.h>
 #include <stdint.h>
 
 static inline dev_t dev_make(uint32_t major, uint32_t minor) {

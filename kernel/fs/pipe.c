@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
+#include <core/percpu.h>
+#include <core/ringbuf.h>
+#include <core/tunable.h>
 #include <fs/pipe.h>
 #include <fs/poll.h>
 #include <fs/private.h>
 #include <fs/vfs.h>
-#include <lib/atomic.h>
-#include <lib/percpu.h>
-#include <lib/ringbuf.h>
-#include <lib/sched.h>
-#include <lib/signal.h>
-#include <lib/tunable.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
+#include <proc/sched.h>
+#include <proc/signal.h>
 #include <zinnia/ioctls.h>
 
 static _Atomic(uint64_t) pipe_capacity = 0x10000;

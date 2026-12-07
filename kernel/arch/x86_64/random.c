@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <arch/x86_64/asm.h>
-#include <lib/initgraph.h>
-#include <lib/print.h>
-#include <lib/random.h>
+#include <core/initgraph.h>
+#include <core/print.h>
+#include <core/random.h>
 
 constexpr uint32_t CPUID_1C_RDRAND = 1u << 30;
 constexpr int RDRAND_RETRIES = 10;

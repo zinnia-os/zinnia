@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/atomic.h>
+#include <core/refcount.h>
+#include <core/tailq.h>
 #include <dev/block/blockdev.h>
 #include <dev/char/chardev.h>
 #include <dev/char/devctl.h>
 #include <fs/ident.h>
 #include <fs/private.h>
 #include <fs/sysfs.h>
-#include <lib/assert.h>
-#include <lib/atomic.h>
-#include <lib/mutex.h>
-#include <lib/refcount.h>
-#include <lib/tailq.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
+#include <sync/mutex.h>
 #include <string.h>
 
 constexpr size_t SYS_MAX_DEPTH = 32;

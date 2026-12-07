@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/atomic.h>
+#include <core/clock.h>
+#include <core/initgraph.h>
 #include <fs/private.h>
 #include <fs/vfs.h>
-#include <lib/assert.h>
-#include <lib/atomic.h>
-#include <lib/clock.h>
-#include <lib/initgraph.h>
 #include <mem/alloc.h>
 #include <mem/layout.h>
 #include <mem/page.h>

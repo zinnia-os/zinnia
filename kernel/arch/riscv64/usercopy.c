@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <arch/riscv64/defs.h>
-#include <lib/compiler.h>
+#include <core/compiler.h>
 #include <mem/usercopy.h>
 
 void arch_usercopy_allow(bool state) {

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
 #include <dev/char/chardev.h>
 #include <fs/ident.h>
 #include <fs/sysfs.h>
-#include <lib/assert.h>
 
 void chardev_init(struct chardev* dev, const struct chardev_ops* ops, const struct vfs_file_ops* file_ops) {
     refcount_init(&dev->rc);

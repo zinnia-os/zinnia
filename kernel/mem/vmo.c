@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/epoch.h>
-#include <lib/errno.h>
-#include <lib/print.h>
-#include <lib/utils.h>
+#include <core/errno.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/pmap.h>
 #include <mem/vma.h>
 #include <mem/vmo.h>
+#include <sync/epoch.h>
 #include <stdcountof.h>
 #include <string.h>
 

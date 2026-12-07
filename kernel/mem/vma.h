@@ -2,14 +2,14 @@
 
 #pragma once
 
-#include <lib/errno.h>
-#include <lib/mutex.h>
-#include <lib/rwlock.h>
-#include <lib/tailq.h>
+#include <core/errno.h>
+#include <core/tailq.h>
 #include <mem/amap.h>
 #include <mem/mman.h>
 #include <mem/pmap.h>
 #include <mem/vmo.h>
+#include <sync/mutex.h>
+#include <sync/rwlock.h>
 
 enum vma_flags : uint8_t {
     VMA_SHARED = 1 << 0,

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/atomic.h>
-#include <lib/park.h>
-#include <lib/utils.h>
+#include <core/atomic.h>
+#include <core/utils.h>
 #include <mem/alloc.h>
 #include <mem/layout.h>
 #include <mem/page.h>
+#include <sync/park.h>
 #include <stddef.h>
 
 uintptr_t mem_hhdm_base = 0;

@@ -3,13 +3,13 @@
 #define LOG_FMT(fmt) "riscv64/timer: " fmt
 
 #include <arch/riscv64/sbi.h>
+#include <core/clock.h>
+#include <core/initgraph.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/timer.h>
+#include <core/utils.h>
 #include <dev/dt/fdt.h>
-#include <lib/clock.h>
-#include <lib/initgraph.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/timer.h>
-#include <lib/utils.h>
 #include <config.h>
 #include <stdint.h>
 

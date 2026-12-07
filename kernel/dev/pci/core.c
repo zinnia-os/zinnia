@@ -2,21 +2,21 @@
 
 #define LOG_FMT(fmt) "pci: " fmt
 
+#include <core/init.h>
+#include <core/irq.h>
+#include <core/module.h>
+#include <core/print.h>
+#include <core/utils.h>
+#include <core/vec.h>
 #include <dev/pci/pci.h>
 #include <fs/sysfs.h>
-#include <lib/init.h>
-#include <lib/irq.h>
-#include <lib/module.h>
-#include <lib/mutex.h>
-#include <lib/print.h>
-#include <lib/spin.h>
-#include <lib/utils.h>
-#include <lib/vec.h>
 #include <mem/alloc.h>
 #include <mem/mmio.h>
 #include <mem/page.h>
 #include <mem/pmap.h>
 #include <mem/vma.h>
+#include <sync/mutex.h>
+#include <sync/spin.h>
 #include <stdcountof.h>
 #include <string.h>
 

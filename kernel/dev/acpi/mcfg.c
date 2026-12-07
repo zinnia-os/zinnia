@@ -2,9 +2,9 @@
 
 #define LOG_FMT(fmt) "acpi: " fmt
 
+#include <core/print.h>
 #include <dev/acpi/acpi.h>
 #include <dev/pci/pci.h>
-#include <lib/print.h>
 #include <uacpi/acpi.h>
 #include <uacpi/status.h>
 #include <uacpi/tables.h>

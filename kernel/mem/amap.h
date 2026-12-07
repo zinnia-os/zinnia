@@ -2,12 +2,12 @@
 
 #pragma once
 
-#include <lib/atomic.h>
-#include <lib/errno.h>
-#include <lib/mutex.h>
-#include <lib/radix.h>
-#include <lib/refcount.h>
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/radix.h>
+#include <core/refcount.h>
 #include <mem/page.h>
+#include <sync/mutex.h>
 #include <stddef.h>
 
 struct vm_anon {

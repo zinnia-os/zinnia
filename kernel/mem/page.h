@@ -2,10 +2,10 @@
 
 #pragma once
 
-#include <lib/atomic.h>
-#include <lib/errno.h>
-#include <lib/hashmap.h>
-#include <lib/types.h>
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/hashmap.h>
+#include <core/types.h>
 #include <mem/alloc.h>
 #include <bits/mem.h>
 #include <stddef.h>

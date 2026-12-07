@@ -50,7 +50,9 @@ module_rules = {}
 
 # These dirs go first so we can add arch-specific flags to drivers.
 subdir('arch' / target_machine.cpu_family())
-subdir('lib')
+subdir('core')
+subdir('sync')
+subdir('proc')
 subdir('mem')
 subdir('syscalls')
 

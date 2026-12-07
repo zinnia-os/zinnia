@@ -2,7 +2,7 @@
 
 #include <boot/efi/efi.h>
 #include <boot/efi/pe.h>
-#include <lib/compiler.h>
+#include <core/compiler.h>
 #include <stddef.h>
 #include <stdint.h>
 

@@ -2,7 +2,7 @@
 
 #include <arch/x86_64/asm.h>
 #include <arch/x86_64/defs.h>
-#include <lib/errno.h>
+#include <core/errno.h>
 #include <mem/layout.h>
 #include <syscalls/syscall.h>
 #include <bits/archctl.h>

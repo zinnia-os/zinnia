@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
+#include <core/clock.h>
+#include <core/timer.h>
+#include <core/utils.h>
 #include <fs/poll.h>
 #include <fs/timerfd.h>
 #include <fs/vfs.h>
-#include <lib/atomic.h>
-#include <lib/clock.h>
-#include <lib/spin.h>
-#include <lib/timer.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
+#include <sync/spin.h>
 #include <stdckdint.h>
 
 struct timerfd {

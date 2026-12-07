@@ -2,12 +2,12 @@
 
 #pragma once
 
+#include <core/compiler.h>
+#include <core/errno.h>
+#include <core/initgraph.h>
+#include <core/types.h>
+#include <core/utils.h>
 #include <fs/vfs.h>
-#include <lib/compiler.h>
-#include <lib/errno.h>
-#include <lib/initgraph.h>
-#include <lib/types.h>
-#include <lib/utils.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>

@@ -2,11 +2,11 @@
 
 #pragma once
 
-#include <lib/atomic.h>
-#include <lib/errno.h>
-#include <lib/mutex.h>
-#include <lib/spin.h>
-#include <lib/tailq.h>
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/tailq.h>
+#include <sync/mutex.h>
+#include <sync/spin.h>
 #include <stdint.h>
 #include <zinnia/poll.h>
 

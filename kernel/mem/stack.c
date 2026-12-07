@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/errno.h>
-#include <lib/utils.h>
+#include <core/errno.h>
+#include <core/utils.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/pmap.h>

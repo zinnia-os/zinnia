@@ -3,11 +3,11 @@
 // anonfs is a virtual file system. It backs files that don't live in any other
 // file system, like pipes or unbound sockets.
 
+#include <core/assert.h>
+#include <core/atomic.h>
 #include <fs/private.h>
 #include <fs/sysfs.h>
 #include <fs/vfs.h>
-#include <lib/assert.h>
-#include <lib/atomic.h>
 
 static const struct vfs_super_block_ops anon_super_ops = {};
 

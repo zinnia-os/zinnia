@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/print.h>
+#include <core/tailq.h>
 #include <fs/exec/exec.h>
 #include <fs/vfs.h>
-#include <lib/mutex.h>
-#include <lib/print.h>
-#include <lib/process.h>
-#include <lib/tailq.h>
+#include <proc/process.h>
+#include <sync/mutex.h>
 
 static mutex_t formats_lock;
 static tailq_head(struct exec_format) formats = {nullptr, &formats.tqh_first};

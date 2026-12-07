@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/types.h>
+#include <core/types.h>
 #include <config.h>
 #include <stddef.h>
 #include <stdint.h>

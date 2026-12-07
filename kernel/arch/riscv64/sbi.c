@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <arch/riscv64/sbi.h>
-#include <lib/console.h>
-#include <lib/init.h>
-#include <lib/initgraph.h>
+#include <core/console.h>
+#include <core/init.h>
+#include <core/initgraph.h>
 
 uint64_t sbi_call(uint64_t eid, uint64_t fid, uint64_t a0) {
     register uint64_t r_a0 asm("a0") = a0;

@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/elf.h>
+#include <core/errno.h>
+#include <core/initgraph.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <fs/exec/exec.h>
 #include <fs/vfs.h>
-#include <lib/assert.h>
-#include <lib/elf.h>
-#include <lib/errno.h>
-#include <lib/initgraph.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/sched.h>
-#include <lib/signal.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/layout.h>
 #include <mem/mman.h>
@@ -18,6 +16,8 @@
 #include <mem/pmap.h>
 #include <mem/vma.h>
 #include <mem/vmo.h>
+#include <proc/sched.h>
+#include <proc/signal.h>
 #include <stdckdint.h>
 #include <zinnia/limits.h>
 

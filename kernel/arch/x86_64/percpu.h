@@ -5,8 +5,8 @@
 #include <arch/x86_64/apic.h>
 #include <arch/x86_64/gdt.h>
 #include <arch/x86_64/tss.h>
-#include <lib/irq.h>
-#include <lib/percpu.h>
+#include <core/irq.h>
+#include <core/percpu.h>
 #include <stddef.h>
 
 struct arch_percpu {

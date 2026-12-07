@@ -2,11 +2,11 @@
 
 #define LOG_FMT(fmt) "ext2: " fmt
 
+#include <core/endian.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <dev/char/chardev.h>
 #include <fs/ext2/ext2.h>
-#include <lib/endian.h>
-#include <lib/print.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/vma.h>

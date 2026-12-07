@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/percpu.h>
+#include <core/percpu.h>
 #include <bits/irq.h>
 
 // TODO: Instead of disabling irqs, move preempt level to per-task state.

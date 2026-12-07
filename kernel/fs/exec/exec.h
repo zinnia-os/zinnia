@@ -2,8 +2,8 @@
 
 #pragma once
 
-#include <lib/errno.h>
-#include <lib/tailq.h>
+#include <core/errno.h>
+#include <core/tailq.h>
 #include <stddef.h>
 #include <stdint.h>
 

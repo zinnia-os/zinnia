@@ -3,10 +3,10 @@
 #include <arch/x86_64/apic.h>
 #include <arch/x86_64/defs.h>
 #include <arch/x86_64/percpu.h>
-#include <lib/assert.h>
-#include <lib/irq.h>
-#include <lib/percpu.h>
-#include <lib/utils.h>
+#include <core/assert.h>
+#include <core/irq.h>
+#include <core/percpu.h>
+#include <core/utils.h>
 #include <mem/alloc.h>
 #include <stdcountof.h>
 #include <stdint.h>

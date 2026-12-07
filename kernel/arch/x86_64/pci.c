@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <arch/x86_64/asm.h>
+#include <core/init.h>
 #include <dev/pci/pci.h>
-#include <lib/init.h>
-#include <lib/spin.h>
+#include <sync/spin.h>
 
 constexpr uint16_t PCI_CONFIG_ADDRESS = 0xcf8;
 constexpr uint16_t PCI_CONFIG_DATA = 0xcfc;

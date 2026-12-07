@@ -4,18 +4,18 @@
 
 #include <arch/x86_64/apic.h>
 #include <arch/x86_64/percpu.h>
+#include <core/initgraph.h>
+#include <core/irq.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <dev/acpi/acpi.h>
-#include <lib/initgraph.h>
-#include <lib/irq.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/spin.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/layout.h>
 #include <mem/mmio.h>
 #include <mem/pmap.h>
 #include <mem/vma.h>
+#include <sync/spin.h>
 #include <uacpi/acpi.h>
 #include <uacpi/status.h>
 #include <uacpi/tables.h>

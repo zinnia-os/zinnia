@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
+#include <core/percpu.h>
+#include <core/utils.h>
 #include <dev/block/blockdev.h>
-#include <lib/atomic.h>
-#include <lib/percpu.h>
-#include <lib/sched.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/dma.h>
 #include <mem/layout.h>
 #include <mem/page.h>
 #include <mem/pmap.h>
 #include <mem/vma.h>
+#include <proc/sched.h>
 
 static errno_t dma_noop_map(struct dma_tag*, phys_t phys, size_t, dma_addr_t* out) {
     *out = phys;

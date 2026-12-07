@@ -3,15 +3,15 @@
 #define LOG_FMT(fmt) "x86_64/rtc: " fmt
 
 #include <arch/x86_64/asm.h>
+#include <core/clock.h>
+#include <core/compiler.h>
+#include <core/cpu.h>
+#include <core/initgraph.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/time.h>
+#include <core/utils.h>
 #include <fs/vfs.h>
-#include <lib/clock.h>
-#include <lib/compiler.h>
-#include <lib/cpu.h>
-#include <lib/initgraph.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/time.h>
-#include <lib/utils.h>
 #include <stdint.h>
 
 constexpr uint16_t CMOS_ADDR = 0x70;

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
+#include <core/hashmap.h>
 #include <dev/block/blockdev.h>
 #include <dev/char/chardev.h>
 #include <fs/private.h>
 #include <fs/sysfs.h>
-#include <lib/atomic.h>
-#include <lib/hashmap.h>
-#include <lib/mutex.h>
-#include <lib/rwlock.h>
+#include <sync/mutex.h>
+#include <sync/rwlock.h>
 
 static struct rwlock devnum_lock;
 static hashmap(dev_t, struct chardev*) chardevs;

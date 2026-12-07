@@ -2,14 +2,14 @@
 
 #pragma once
 
-#include <lib/errno.h>
-#include <lib/iovec.h>
-#include <lib/mutex.h>
-#include <lib/radix.h>
-#include <lib/refcount.h>
-#include <lib/tailq.h>
+#include <core/errno.h>
+#include <core/iovec.h>
+#include <core/radix.h>
+#include <core/refcount.h>
+#include <core/tailq.h>
 #include <mem/page.h>
 #include <mem/pmap.h>
+#include <sync/mutex.h>
 #include <stddef.h>
 #include <stdint.h>
 

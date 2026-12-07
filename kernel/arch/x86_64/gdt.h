@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/compiler.h>
+#include <core/compiler.h>
 #include <stdint.h>
 
 union gdt_desc {

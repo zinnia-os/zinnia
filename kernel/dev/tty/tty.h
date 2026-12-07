@@ -2,14 +2,14 @@
 
 #pragma once
 
+#include <core/atomic.h>
+#include <core/initgraph.h>
+#include <core/ringbuf.h>
+#include <core/types.h>
 #include <dev/char/chardev.h>
 #include <fs/poll.h>
-#include <lib/atomic.h>
-#include <lib/initgraph.h>
-#include <lib/mutex.h>
-#include <lib/ringbuf.h>
-#include <lib/signal.h>
-#include <lib/types.h>
+#include <proc/signal.h>
+#include <sync/mutex.h>
 #include <zinnia/termios.h>
 
 constexpr size_t TTY_BUF_SIZE = 4096;

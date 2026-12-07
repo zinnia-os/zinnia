@@ -9,9 +9,9 @@
 #include <arch/x86_64/smp.h>
 #include <arch/x86_64/syscall.h>
 #include <arch/x86_64/tsc.h>
-#include <lib/initgraph.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
+#include <core/initgraph.h>
+#include <core/percpu.h>
+#include <core/print.h>
 #include <config.h>
 #include <stddef.h>
 

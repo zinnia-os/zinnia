@@ -2,15 +2,15 @@
 
 #pragma once
 
-#include <lib/atomic.h>
-#include <lib/endian.h>
-#include <lib/errno.h>
-#include <lib/initgraph.h>
-#include <lib/refcount.h>
-#include <lib/rwlock.h>
-#include <lib/spin.h>
-#include <lib/tailq.h>
-#include <lib/workqueue.h>
+#include <core/atomic.h>
+#include <core/endian.h>
+#include <core/errno.h>
+#include <core/initgraph.h>
+#include <core/refcount.h>
+#include <core/tailq.h>
+#include <core/workqueue.h>
+#include <sync/rwlock.h>
+#include <sync/spin.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <zinnia/net.h>

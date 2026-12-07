@@ -2,9 +2,9 @@
 
 #pragma once
 
-#include <lib/errno.h>
-#include <lib/types.h>
-#include <lib/vec.h>
+#include <core/errno.h>
+#include <core/types.h>
+#include <core/vec.h>
 
 struct ident {
     uid_t uid, euid, suid;

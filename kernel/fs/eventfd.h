@@ -2,9 +2,9 @@
 
 #pragma once
 
+#include <core/errno.h>
 #include <fs/ident.h>
 #include <fs/vfs.h>
-#include <lib/errno.h>
 #include <stdint.h>
 
 errno_t eventfd_create(

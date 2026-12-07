@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/atomic.h>
-#include <lib/iovec.h>
-#include <lib/utils.h>
+#include <core/atomic.h>
+#include <core/iovec.h>
+#include <core/utils.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <net/socket.h>

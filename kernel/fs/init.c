@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/initgraph.h>
 #include <fs/private.h>
 #include <fs/vfs.h>
-#include <lib/assert.h>
-#include <lib/initgraph.h>
 #include <mem/alloc.h>
 
 static void vfs_stage_init(struct boot_info* info) {

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
+#include <core/clock.h>
+#include <core/iovec.h>
+#include <core/print.h>
+#include <core/time.h>
 #include <dev/block/blockdev.h>
 #include <fs/epoll.h>
 #include <fs/eventfd.h>
@@ -8,14 +13,9 @@
 #include <fs/signalfd.h>
 #include <fs/timerfd.h>
 #include <fs/vfs.h>
-#include <lib/atomic.h>
-#include <lib/clock.h>
-#include <lib/iovec.h>
-#include <lib/print.h>
-#include <lib/signal.h>
-#include <lib/time.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
+#include <proc/signal.h>
 #include <syscalls/private.h>
 #include <stdckdint.h>
 #include <zinnia/eventfd.h>

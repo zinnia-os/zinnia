@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/clock.h>
 #include <fs/vfs.h>
-#include <lib/clock.h>
 #include <string.h>
 
 static bool is_read_only(struct vfs_node* node) {

@@ -2,17 +2,17 @@
 
 #define LOG_FMT(fmt) "ext2: " fmt
 
+#include <core/clock.h>
+#include <core/endian.h>
+#include <core/module.h>
+#include <core/percpu.h>
+#include <core/print.h>
 #include <fs/ext2/ext2.h>
 #include <fs/sysfs.h>
-#include <lib/clock.h>
-#include <lib/endian.h>
-#include <lib/module.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/process.h>
-#include <lib/sched.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
+#include <proc/process.h>
+#include <proc/sched.h>
 #include <string.h>
 
 uint32_t ext2_now() {

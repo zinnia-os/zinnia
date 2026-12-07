@@ -3,7 +3,7 @@
 #pragma once
 
 #include <arch/riscv64/defs.h>
-#include <lib/irq.h>
+#include <core/irq.h>
 #include <stdint.h>
 
 errno_t arch_irq_alloc_msi(struct msi_line** out);

@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/init.h>
+#include <core/init.h>
 
 [[__init]]
 void idt_init();

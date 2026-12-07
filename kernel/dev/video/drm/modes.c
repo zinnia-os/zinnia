@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/print.h>
 #include <dev/video/drm/drm.h>
-#include <lib/print.h>
 #include <stdint.h>
 
 struct drm_mode_modeinfo drm_mode_synthesize_preferred(uint32_t width, uint32_t height) {

@@ -3,7 +3,7 @@
 #pragma once
 
 #include <boot/boot.h>
-#include <lib/utils.h>
+#include <core/utils.h>
 #include <stddef.h>
 #include <stdint.h>
 

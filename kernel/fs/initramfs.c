@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/errno.h>
+#include <core/init.h>
+#include <core/print.h>
 #include <dev/block/blockdev.h>
 #include <fs/initramfs.h>
 #include <fs/vfs.h>
-#include <lib/assert.h>
-#include <lib/errno.h>
-#include <lib/init.h>
-#include <lib/print.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <zinnia/limits.h>

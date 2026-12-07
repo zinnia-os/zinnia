@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/clock.h>
+#include <core/console.h>
+#include <core/init.h>
+#include <core/irq.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/utils.h>
+#include <core/workqueue.h>
 #include <dev/acpi/acpi.h>
 #include <dev/pci/pci.h>
-#include <lib/clock.h>
-#include <lib/console.h>
-#include <lib/init.h>
-#include <lib/irq.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/sched.h>
-#include <lib/semaphore.h>
-#include <lib/spin.h>
-#include <lib/utils.h>
-#include <lib/workqueue.h>
 #include <mem/alloc.h>
 #include <mem/mmio.h>
 #include <mem/page.h>
 #include <mem/pmap.h>
 #include <mem/vma.h>
+#include <proc/sched.h>
+#include <sync/semaphore.h>
+#include <sync/spin.h>
 #include <stdarg.h>
 #include <uacpi/kernel_api.h>
 #include <uacpi/status.h>

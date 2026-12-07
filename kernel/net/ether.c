@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/endian.h>
+#include <core/endian.h>
 #include <net/net.h>
 #include <net/private.h>
 

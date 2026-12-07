@@ -2,11 +2,11 @@
 
 #pragma once
 
-#include <lib/atomic.h>
-#include <lib/errno.h>
-#include <lib/spin.h>
-#include <lib/utils.h>
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/utils.h>
 #include <mem/alloc.h>
+#include <sync/spin.h>
 #include <config.h>
 
 struct percpu;

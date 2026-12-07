@@ -4,7 +4,7 @@
 #define __ZINNIA_COMPILER_H
 
 #ifdef __IN_KERNEL
-#include <lib/compiler.h>
+#include <core/compiler.h>
 #else
 #define __user
 #endif

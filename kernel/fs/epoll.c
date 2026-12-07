@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
+#include <core/clock.h>
+#include <core/tailq.h>
+#include <core/tunable.h>
 #include <fs/epoll.h>
 #include <fs/poll.h>
 #include <fs/vfs.h>
-#include <lib/atomic.h>
-#include <lib/clock.h>
-#include <lib/mutex.h>
-#include <lib/spin.h>
-#include <lib/tailq.h>
-#include <lib/tunable.h>
 #include <mem/alloc.h>
+#include <sync/mutex.h>
+#include <sync/spin.h>
 
 static _Atomic(uint32_t) epoll_max_nest = 4;
 

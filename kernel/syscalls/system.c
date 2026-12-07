@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
+#include <core/clock.h>
+#include <core/percpu.h>
+#include <core/print.h>
+#include <core/random.h>
+#include <core/time.h>
+#include <core/utils.h>
 #include <dev/block/blockdev.h>
 #include <fs/ident.h>
-#include <lib/atomic.h>
-#include <lib/clock.h>
-#include <lib/futex.h>
-#include <lib/percpu.h>
-#include <lib/print.h>
-#include <lib/process.h>
-#include <lib/ptimer.h>
-#include <lib/random.h>
-#include <lib/sched.h>
-#include <lib/signal.h>
-#include <lib/spin.h>
-#include <lib/time.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/usercopy.h>
+#include <proc/futex.h>
+#include <proc/process.h>
+#include <proc/ptimer.h>
+#include <proc/sched.h>
+#include <proc/signal.h>
+#include <sync/spin.h>
 #include <syscalls/private.h>
 #include <syscalls/syscall.h>
 #include <bits/archctl.h>

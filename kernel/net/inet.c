@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/print.h>
+#include <core/print.h>
 #include <net/net.h>
 #include <string.h>
 

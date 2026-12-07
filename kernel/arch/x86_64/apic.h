@@ -2,9 +2,9 @@
 
 #pragma once
 
-#include <lib/errno.h>
-#include <lib/initgraph.h>
-#include <lib/irq.h>
+#include <core/errno.h>
+#include <core/initgraph.h>
+#include <core/irq.h>
 #include <mem/mmio.h>
 #include <stdint.h>
 

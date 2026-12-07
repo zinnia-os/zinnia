@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include <lib/errno.h>
+#include <core/errno.h>
 #include <bits/types.h>
 #include <stdint.h>
 

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/errno.h>
-#include <lib/irq.h>
-#include <lib/panic.h>
-#include <lib/percpu.h>
-#include <lib/sched.h>
-#include <lib/signal.h>
-#include <lib/timer.h>
+#include <core/errno.h>
+#include <core/irq.h>
+#include <core/panic.h>
+#include <core/percpu.h>
+#include <core/timer.h>
 #include <mem/pmap.h>
 #include <mem/usercopy.h>
+#include <proc/sched.h>
+#include <proc/signal.h>
 #include <syscalls/syscall.h>
 #include <bits/archctl.h>
 

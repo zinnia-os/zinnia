@@ -2,16 +2,16 @@
 
 #pragma once
 
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/vec.h>
 #include <dev/block/blockdev.h>
 #include <dev/block/nvme/spec.h>
 #include <dev/pci/pci.h>
-#include <lib/atomic.h>
-#include <lib/errno.h>
-#include <lib/event.h>
-#include <lib/mutex.h>
-#include <lib/spin.h>
-#include <lib/vec.h>
 #include <mem/dma.h>
+#include <sync/event.h>
+#include <sync/mutex.h>
+#include <sync/spin.h>
 #include <stddef.h>
 #include <stdint.h>
 

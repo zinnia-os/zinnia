@@ -2,11 +2,11 @@
 
 #define LOG_FMT(fmt) "acpi: " fmt
 
+#include <core/print.h>
+#include <core/vec.h>
 #include <dev/acpi/acpi.h>
-#include <lib/mutex.h>
-#include <lib/print.h>
-#include <lib/vec.h>
 #include <mem/alloc.h>
+#include <sync/mutex.h>
 #include <string.h>
 #include <uacpi/namespace.h>
 #include <uacpi/status.h>

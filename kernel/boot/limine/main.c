@@ -2,7 +2,7 @@
 
 #include <boot/limine/limine.h>
 #include <boot/loader/loader.h>
-#include <lib/compiler.h>
+#include <core/compiler.h>
 #include <string.h>
 
 [[__used, __section(".limine_requests_start")]]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/compiler.h>
+#include <core/compiler.h>
 
 DEFINE_ASM_FUNC_SECTION(
     _start,

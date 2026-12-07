@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/assert.h>
-#include <lib/console.h>
-#include <lib/init.h>
-#include <lib/utils.h>
+#include <core/assert.h>
+#include <core/console.h>
+#include <core/init.h>
+#include <core/utils.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/pmap.h>

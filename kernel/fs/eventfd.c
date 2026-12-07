@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
 #include <fs/eventfd.h>
 #include <fs/poll.h>
 #include <fs/vfs.h>
-#include <lib/atomic.h>
 #include <mem/alloc.h>
 
 struct eventfd {

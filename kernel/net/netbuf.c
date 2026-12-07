@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/assert.h>
+#include <core/assert.h>
 #include <mem/alloc.h>
 #include <net/net.h>
 #include <stdckdint.h>

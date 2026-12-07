@@ -2,9 +2,9 @@
 
 #pragma once
 
+#include <core/errno.h>
 #include <fs/ident.h>
 #include <fs/vfs.h>
-#include <lib/errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <zinnia/epoll.h>

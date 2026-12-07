@@ -3,7 +3,7 @@
 #include <arch/riscv64/defs.h>
 #include <arch/riscv64/sbi.h>
 #include <arch/riscv64/trap.h>
-#include <lib/percpu.h>
+#include <core/percpu.h>
 #include <bits/mem.h>
 #include <stdint.h>
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/init.h>
+#include <core/print.h>
 #include <fs/sysfs.h>
-#include <lib/init.h>
-#include <lib/print.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/vmo.h>

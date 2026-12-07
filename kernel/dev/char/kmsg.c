@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/print.h>
 #include <dev/char/chardev.h>
 #include <fs/poll.h>
-#include <lib/assert.h>
-#include <lib/mutex.h>
-#include <lib/print.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
+#include <sync/mutex.h>
 #include <string.h>
 #include <zinnia/ioctls.h>
 #include <zinnia/termios.h>

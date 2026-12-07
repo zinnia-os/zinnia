@@ -2,12 +2,12 @@
 
 #pragma once
 
-#include <lib/errno.h>
-#include <lib/init.h>
-#include <lib/initgraph.h>
-#include <lib/irq.h>
-#include <lib/types.h>
-#include <lib/workqueue.h>
+#include <core/errno.h>
+#include <core/init.h>
+#include <core/initgraph.h>
+#include <core/irq.h>
+#include <core/types.h>
+#include <core/workqueue.h>
 #include <stddef.h>
 #include <stdint.h>
 

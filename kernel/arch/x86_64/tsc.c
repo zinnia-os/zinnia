@@ -3,10 +3,10 @@
 #define LOG_FMT(fmt) "x86_64/tsc: " fmt
 #include <arch/x86_64/asm.h>
 #include <arch/x86_64/defs.h>
-#include <lib/clock.h>
-#include <lib/cmdline.h>
-#include <lib/print.h>
-#include <lib/utils.h>
+#include <core/clock.h>
+#include <core/cmdline.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <stdint.h>
 
 static bool use_tsc = true;

@@ -2,14 +2,14 @@
 
 #pragma once
 
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/guid.h>
+#include <core/initgraph.h>
+#include <core/types.h>
 #include <fs/vfs.h>
-#include <lib/atomic.h>
-#include <lib/errno.h>
-#include <lib/event.h>
-#include <lib/guid.h>
-#include <lib/initgraph.h>
-#include <lib/types.h>
 #include <mem/vmo.h>
+#include <sync/event.h>
 #include <stddef.h>
 #include <stdint.h>
 

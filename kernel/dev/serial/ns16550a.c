@@ -2,17 +2,17 @@
 
 #define LOG_FMT(fmt) "ns16550a: " fmt
 
+#include <core/console.h>
+#include <core/cpu.h>
+#include <core/irq.h>
+#include <core/module.h>
+#include <core/print.h>
+#include <core/ringbuf.h>
 #include <dev/dt/fdt.h>
-#include <lib/console.h>
-#include <lib/cpu.h>
-#include <lib/irq.h>
-#include <lib/module.h>
-#include <lib/print.h>
-#include <lib/ringbuf.h>
-#include <lib/spin.h>
 #include <mem/alloc.h>
 #include <mem/mmio.h>
 #include <mem/pmap.h>
+#include <sync/spin.h>
 #include <config.h>
 #include <string.h>
 

@@ -3,9 +3,9 @@
 #pragma once
 
 #include <arch/x86_64/gdt.h>
-#include <lib/atomic.h>
-#include <lib/compiler.h>
-#include <lib/utils.h>
+#include <core/atomic.h>
+#include <core/compiler.h>
+#include <core/utils.h>
 #include <stdint.h>
 
 struct [[__packed]] smp_info {

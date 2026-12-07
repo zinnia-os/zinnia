@@ -2,15 +2,15 @@
 
 #pragma once
 
+#include <core/atomic.h>
+#include <core/errno.h>
+#include <core/iovec.h>
+#include <core/refcount.h>
+#include <core/tailq.h>
 #include <fs/ident.h>
 #include <fs/poll.h>
 #include <fs/vfs.h>
-#include <lib/atomic.h>
-#include <lib/errno.h>
-#include <lib/iovec.h>
-#include <lib/mutex.h>
-#include <lib/refcount.h>
-#include <lib/tailq.h>
+#include <sync/mutex.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <zinnia/socket.h>

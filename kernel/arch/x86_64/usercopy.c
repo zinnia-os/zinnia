@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <arch/x86_64/percpu.h>
-#include <lib/compiler.h>
-#include <lib/percpu.h>
+#include <core/compiler.h>
+#include <core/percpu.h>
 #include <mem/usercopy.h>
 
 void arch_usercopy_allow(bool state) {

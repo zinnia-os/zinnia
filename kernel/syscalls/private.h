@@ -2,10 +2,10 @@
 
 #pragma once
 
-#include <lib/iovec.h>
-#include <lib/percpu.h>
-#include <lib/process.h>
-#include <lib/sched.h>
+#include <core/iovec.h>
+#include <core/percpu.h>
+#include <proc/process.h>
+#include <proc/sched.h>
 #include <syscalls/syscall.h>
 
 static inline struct process* self() {

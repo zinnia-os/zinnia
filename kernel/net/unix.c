@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/assert.h>
+#include <core/errno.h>
+#include <core/initgraph.h>
+#include <core/iovec.h>
+#include <core/random.h>
+#include <core/tailq.h>
+#include <core/utils.h>
 #include <fs/poll.h>
 #include <fs/vfs.h>
-#include <lib/assert.h>
-#include <lib/errno.h>
-#include <lib/initgraph.h>
-#include <lib/iovec.h>
-#include <lib/mutex.h>
-#include <lib/process.h>
-#include <lib/random.h>
-#include <lib/tailq.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <net/socket.h>
+#include <proc/process.h>
+#include <sync/mutex.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>

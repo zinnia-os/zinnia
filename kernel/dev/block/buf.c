@@ -2,10 +2,10 @@
 
 #define LOG_FMT(fmt) "buf: " fmt
 
+#include <core/initgraph.h>
+#include <core/print.h>
+#include <core/utils.h>
 #include <dev/block/buf.h>
-#include <lib/initgraph.h>
-#include <lib/print.h>
-#include <lib/utils.h>
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/vmo.h>

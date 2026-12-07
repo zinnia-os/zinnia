@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/atomic.h>
+#include <core/percpu.h>
+#include <core/timer.h>
 #include <fs/poll.h>
-#include <lib/atomic.h>
-#include <lib/percpu.h>
-#include <lib/sched.h>
-#include <lib/signal.h>
-#include <lib/timer.h>
 #include <mem/alloc.h>
+#include <proc/sched.h>
+#include <proc/signal.h>
 
 struct poll_timeout {
     struct timer timer;

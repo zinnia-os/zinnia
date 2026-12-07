@@ -2,9 +2,9 @@
 
 #pragma once
 
-#include <lib/errno.h>
-#include <lib/iovec.h>
-#include <lib/types.h>
+#include <core/errno.h>
+#include <core/iovec.h>
+#include <core/types.h>
 #include <stddef.h>
 #include <stdint.h>
 

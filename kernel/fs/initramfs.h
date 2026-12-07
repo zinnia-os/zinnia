@@ -2,8 +2,8 @@
 
 #pragma once
 
+#include <core/errno.h>
 #include <fs/vfs.h>
-#include <lib/errno.h>
 #include <stddef.h>
 
 struct boot_info;

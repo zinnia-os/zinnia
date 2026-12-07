@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/cmdline.h>
-#include <lib/ktest.h>
-#include <lib/print.h>
+#include <core/cmdline.h>
+#include <core/ktest.h>
+#include <core/print.h>
 #include <stdarg.h>
 
 extern const struct ktest_case __ld_ktest_start[];

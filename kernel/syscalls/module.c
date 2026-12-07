@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <lib/module.h>
-#include <lib/print.h>
+#include <core/module.h>
+#include <core/print.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <syscalls/private.h>
