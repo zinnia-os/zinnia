@@ -7,6 +7,7 @@
 #include <core/random.h>
 #include <core/tailq.h>
 #include <core/utils.h>
+#include <core/vec.h>
 #include <fs/poll.h>
 #include <fs/vfs.h>
 #include <mem/alloc.h>
@@ -19,6 +20,7 @@
 
 constexpr size_t SUN_PATH_OFFSET = offsetof(struct __sockaddr_un, sun_path);
 constexpr size_t UNIX_STREAM_CHUNK = 0x10000;
+constexpr size_t UNIX_MAX_FDS = 253; // From Linux
 constexpr size_t UNIX_AUTOBIND_TRIES = 64;
 constexpr size_t UNIX_AUTOBIND_DIGITS = 5;
 
@@ -28,6 +30,10 @@ enum unix_state : uint8_t {
     UNIX_LISTENING,
     UNIX_CONNECTED,
     UNIX_CLOSED,
+};
+
+struct unix_files {
+    vec(struct vfs_file*) list;
 };
 
 struct unix_addr {
@@ -40,6 +46,7 @@ struct unix_record {
     size_t len;
     size_t offset;
     struct unix_addr from;
+    struct unix_files files;
     bool has_cred;
     struct __ucred cred;
     uint8_t data[];
@@ -112,7 +119,26 @@ static size_t cmsg_align(size_t len) {
     return ROUND_UP(len, sizeof(size_t));
 }
 
+static void files_release(struct unix_files* files) {
+    vec_foreach(&files->list, i) {
+        vfs_file_unref(vec_elem_get(&files->list, i));
+    }
+    vec_destroy(&files->list);
+}
+
+static errno_t files_dup(struct unix_files* dst, const struct unix_files* src) {
+    vec_foreach(&src->list, i) {
+        struct vfs_file* file = vec_elem_get(&src->list, i);
+        errno_t status = vec_push(&dst->list, file);
+        if (status)
+            return status;
+        vfs_file_ref(file);
+    }
+    return 0;
+}
+
 static void record_free(struct unix_record* rec) {
+    files_release(&rec->files);
     mem_free(rec, sizeof(*rec) + rec->len);
 }
 
@@ -658,6 +684,39 @@ static errno_t unix_disconnect(struct socket* sock) {
     return 0;
 }
 
+static errno_t parse_rights(const void* control, size_t len, struct unix_files* files) {
+    const size_t header = cmsg_align(sizeof(struct __cmsghdr));
+    struct process* proc = process_current();
+    const uint8_t* buf = control;
+    size_t off = 0;
+    while (off < len && len - off >= sizeof(struct __cmsghdr)) {
+        struct __cmsghdr hdr;
+        memcpy(&hdr, buf + off, sizeof(hdr));
+        if (hdr.cmsg_len < sizeof(hdr) || hdr.cmsg_len > len - off)
+            return EINVAL;
+
+        if (hdr.cmsg_level == __SOL_SOCKET && hdr.cmsg_type == __SCM_RIGHTS) {
+            const size_t count = hdr.cmsg_len > header ? (hdr.cmsg_len - header) / sizeof(int) : 0;
+            for (size_t i = 0; i < count; i++) {
+                if (vec_length(&files->list) >= UNIX_MAX_FDS)
+                    return EINVAL;
+                int fd;
+                memcpy(&fd, buf + off + header + i * sizeof(int), sizeof(fd));
+                struct vfs_file* file = process_fd_get(proc, fd);
+                if (!file)
+                    return EBADF;
+                errno_t status = vec_push(&files->list, file);
+                if (status) {
+                    vfs_file_unref(file);
+                    return status;
+                }
+            }
+        }
+        off += cmsg_align(hdr.cmsg_len);
+    }
+    return 0;
+}
+
 static bool put_cmsg(struct socket_msg* msg, size_t* off, int type, const void* data, size_t len) {
     const size_t header = cmsg_align(sizeof(struct __cmsghdr));
     const size_t total = header + len;
@@ -676,17 +735,45 @@ static bool put_cmsg(struct socket_msg* msg, size_t* off, int type, const void* 
     return true;
 }
 
-static void deliver_control(struct socket_msg* msg, const struct __ucred* cred) {
+static void deliver_control(struct socket_msg* msg, const struct __ucred* cred, struct unix_files* files) {
+    const size_t count = vec_length(&files->list);
     if (!msg->control || !msg->control_len) {
-        if (cred)
+        if (cred || count)
             msg->out_flags |= MSG_CTRUNC;
         msg->control_len = 0;
+        // There's nowhere to put the fds and they just get closed.
+        files_release(files);
         return;
     }
 
     size_t off = 0;
     if (cred && !put_cmsg(msg, &off, __SCM_CREDENTIALS, cred, sizeof(*cred)))
         msg->out_flags |= MSG_CTRUNC;
+
+    if (count) {
+        // We only install as many fds as fit into what's left of the control buffer.
+        const size_t header = cmsg_align(sizeof(struct __cmsghdr));
+        const size_t room = msg->control_len - off > header ? (msg->control_len - off - header) / sizeof(int) : 0;
+        const size_t want = MIN(count, room);
+        int* fds = want ? mem_alloc(want * sizeof(int), 0) : nullptr;
+
+        size_t installed = 0;
+        if (fds) {
+            struct process* proc = process_current();
+            const bool cloexec = msg->flags & MSG_CMSG_CLOEXEC;
+            while (installed < want &&
+                   !process_fd_alloc(proc, vec_elem_get(&files->list, installed), cloexec, &fds[installed]))
+                installed++;
+        }
+
+        if (installed < count)
+            msg->out_flags |= MSG_CTRUNC;
+        if (installed)
+            put_cmsg(msg, &off, __SCM_RIGHTS, fds, installed * sizeof(int));
+        mem_free(fds, want * sizeof(int));
+    }
+
+    files_release(files);
     msg->control_len = off;
 }
 
@@ -753,6 +840,7 @@ static errno_t enqueue(
     struct unix_sock* them,
     struct socket_msg* msg,
     size_t len,
+    struct unix_files* files,
     const struct __ucred* cred,
     const struct unix_addr* from
 ) {
@@ -772,6 +860,8 @@ static errno_t enqueue(
     rec->len = len;
     rec->offset = 0;
     rec->from = *from;
+    rec->files = *files;
+    vec_init(&files->list);
     rec->has_cred = cred;
     if (cred)
         rec->cred = *cred;
@@ -787,6 +877,7 @@ static errno_t send_stream(
     struct socket* sock,
     struct socket* target,
     struct socket_msg* msg,
+    struct unix_files* files,
     const struct unix_addr* from,
     size_t* out_sent
 ) {
@@ -814,7 +905,7 @@ static errno_t send_stream(
             const size_t space = limit > them->queued ? limit - them->queued : 0;
             if (space > UNIX_RECORD_OVERHEAD) {
                 const size_t chunk = MIN(total - sent, MIN(space - UNIX_RECORD_OVERHEAD, UNIX_STREAM_CHUNK));
-                status = enqueue(them, msg, chunk, them->passcred ? &sender : nullptr, from);
+                status = enqueue(them, msg, chunk, files, them->passcred ? &sender : nullptr, from);
                 if (!status) {
                     sent += chunk;
                     queued = true;
@@ -849,6 +940,7 @@ static errno_t send_record(
     struct socket* sock,
     struct socket* target,
     struct socket_msg* msg,
+    struct unix_files* files,
     const struct unix_addr* from,
     size_t* out_sent
 ) {
@@ -876,7 +968,7 @@ static errno_t send_record(
             if (len > limit - UNIX_RECORD_OVERHEAD) {
                 status = EMSGSIZE;
             } else if (them->queued + record_charge(len) <= limit) {
-                status = enqueue(them, msg, len, them->passcred ? &sender : nullptr, from);
+                status = enqueue(them, msg, len, files, them->passcred ? &sender : nullptr, from);
                 queued = !status;
             } else if (!nonblock && !add_waiter(them, sock)) {
                 status = ENOBUFS;
@@ -906,19 +998,24 @@ static errno_t unix_sendmsg(struct socket* sock, struct socket_msg* msg, size_t*
     if (msg->flags & MSG_OOB)
         return EOPNOTSUPP;
 
-    // TODO: Pass SCM_RIGHTS control messages.
+    struct unix_files files = {};
+    errno_t status = msg->control_len ? parse_rights(msg->control, msg->control_len, &files) : 0;
+
     struct socket* target = nullptr;
     struct unix_addr from;
-    errno_t status = get_target(sock, msg, &target, &from);
+    if (!status)
+        status = get_target(sock, msg, &target, &from);
     if (!status) {
         if (sock->type == SOCK_STREAM)
-            status = send_stream(sock, target, msg, &from, out_sent);
+            status = send_stream(sock, target, msg, &files, &from, out_sent);
         else
-            status = send_record(sock, target, msg, &from, out_sent);
+            status = send_record(sock, target, msg, &files, &from, out_sent);
     }
 
     if (target)
         socket_unref(target);
+    // The fds are still here if the send failed before a record took them.
+    files_release(&files);
     if (status == EPIPE)
         socket_send_sigpipe(msg->flags);
     return status;
@@ -931,23 +1028,32 @@ static bool cred_matches(const struct unix_record* rec, bool has_cred, const str
 }
 
 struct recv_meta {
+    struct unix_files files;
     struct __ucred cred;
     bool has_cred;
     struct unix_addr from;
 };
 
-static void take_meta(const struct unix_record* rec, struct recv_meta* meta) {
+static errno_t take_meta(struct unix_record* rec, bool peek, struct recv_meta* meta) {
     meta->has_cred = rec->has_cred;
     meta->cred = rec->cred;
     meta->from = rec->from;
+    if (peek)
+        return files_dup(&meta->files, &rec->files);
+
+    meta->files = rec->files;
+    vec_init(&rec->files.list);
+    return 0;
 }
 
 static errno_t finish_recv(struct socket_msg* msg, struct recv_meta* meta, errno_t status) {
-    if (status)
+    if (status) {
+        files_release(&meta->files);
         return status;
+    }
 
     set_name(msg, &meta->from);
-    deliver_control(msg, meta->has_cred ? &meta->cred : nullptr);
+    deliver_control(msg, meta->has_cred ? &meta->cred : nullptr, &meta->files);
     return 0;
 }
 
@@ -1020,18 +1126,25 @@ static errno_t recv_stream(struct socket* sock, struct socket_msg* msg, size_t* 
             continue;
         }
 
-        // Stop at records whose credentials differ from what we already returned.
+        // Stop at records whose fds or credentials differ from what we already returned.
+        bool stop_after = false;
         if (copied) {
-            if (!cred_matches(rec, meta.has_cred, &meta.cred))
+            if (!vec_is_empty(&rec->files.list) || !cred_matches(rec, meta.has_cred, &meta.cred))
                 break;
         } else {
-            take_meta(rec, &meta);
+            status = take_meta(rec, peek, &meta);
+            if (status)
+                break;
+            stop_after = !vec_is_empty(&meta.files.list);
         }
 
         size_t done = 0;
         status = iovec_iter_copy_to(msg->iter, rec->data + off, MIN(rec->len - off, want - copied), &done);
-        if (status && !copied && !done && !peek)
+        if (status && !copied && !done && !peek) {
+            rec->files = meta.files;
+            vec_init(&meta.files.list);
             break;
+        }
 
         copied += done;
         consume_stream_locked(us, &rec, &off, done, peek);
@@ -1039,6 +1152,8 @@ static errno_t recv_stream(struct socket* sock, struct socket_msg* msg, size_t* 
             status = 0;
             break;
         }
+        if (stop_after)
+            break;
     }
 
     // There's room in the queue again, wake up anyone who's waiting to send.
@@ -1099,7 +1214,7 @@ static errno_t recv_record(struct socket* sock, struct socket_msg* msg, size_t* 
         if (!status) {
             if (len > want)
                 msg->out_flags |= MSG_TRUNC;
-            take_meta(rec, &meta);
+            status = take_meta(rec, peek, &meta);
         }
         if (!status && !peek) {
             tailq_remove(&us->records, rec, link);
