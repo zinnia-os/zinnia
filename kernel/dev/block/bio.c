@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <core/clock.h>
 #include <core/utils.h>
 #include <dev/block/blockdev.h>
 #include <mem/alloc.h>
@@ -44,9 +45,36 @@ static void parent_put(struct bio* parent) {
     bio_complete(parent, done == 0 ? status : 0, done);
 }
 
+static void io_start(struct blockdev* dev, struct bio* bio) {
+    // Flushes don't move any data and would only skew the numbers.
+    if (bio->op == BIO_FLUSH)
+        return;
+    bio->accounted = true;
+
+    if (atomic_fetch_add(&dev->stats.inflight, 1, ATOMIC_RELAXED) == 0)
+        atomic_store(&dev->stats.busy_start, clock_get_elapsed_ns(), ATOMIC_RELAXED);
+}
+
+static void io_end(struct bio* bio, size_t done_lbas) {
+    struct blockdev* dev = bio->dev;
+    atomic_fetch_add(&dev->stats.ops[bio->op], 1, ATOMIC_RELAXED);
+    atomic_fetch_add(&dev->stats.bytes[bio->op], (uint64_t)done_lbas * dev->lba_size, ATOMIC_RELAXED);
+
+    if (atomic_fetch_sub(&dev->stats.inflight, 1, ATOMIC_RELAXED) == 1) {
+        const uint64_t start = atomic_load(&dev->stats.busy_start, ATOMIC_RELAXED);
+        const uint64_t now = clock_get_elapsed_ns();
+        if (now > start)
+            atomic_fetch_add(&dev->stats.busy_ns, now - start, ATOMIC_RELAXED);
+    }
+}
+
 void bio_complete(struct bio* bio, errno_t status, size_t done_lbas) {
     bio->status = status;
     bio->done_lbas = done_lbas;
+    if (bio->accounted) {
+        bio->accounted = false;
+        io_end(bio, done_lbas);
+    }
 
     struct bio* parent = bio->parent;
     if (parent) {
@@ -72,6 +100,7 @@ errno_t bio_wait(struct bio* bio, size_t* out_lbas) {
 
 // Submits one bio and completes early if it failed.
 static void submit_one(struct blockdev* dev, struct bio* bio) {
+    io_start(dev, bio);
     errno_t status = dev->ops->submit(dev, bio);
     if (status)
         bio_complete(bio, status, 0);

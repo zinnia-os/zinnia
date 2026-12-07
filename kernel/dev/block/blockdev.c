@@ -321,14 +321,27 @@ static errno_t entry_guid_get(struct sys_node* attr, uint64_t index, size_t coun
     return 0;
 }
 
+// The arg is the offset of the counter inside the device stats.
+static errno_t entry_stat_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const uint8_t* stats = (const uint8_t*)&((const struct block_entry*)sys_node_priv(attr))->dev->stats;
+    return sys_put_u64(buf, atomic_load((const _Atomic(uint64_t)*)(stats + sys_node_arg(attr)), ATOMIC_RELAXED));
+}
+
+#define ENTRY_STAT(attr_name, field) \
+    SYS_ATTR(attr_name, uint64_t, 0444, entry_stat_get, offsetof(struct blockdev_stats, field))
+
+#define ENTRY_COMMON_ATTRS \
+    SYS_ATTR("size", uint64_t, 0444, entry_size_get), SYS_ATTR("lba_size", uint64_t, 0444, entry_lba_size_get), \
+        ENTRY_STAT("read_ops", ops[BIO_READ]), ENTRY_STAT("write_ops", ops[BIO_WRITE]), \
+        ENTRY_STAT("read_bytes", bytes[BIO_READ]), ENTRY_STAT("write_bytes", bytes[BIO_WRITE]), \
+        ENTRY_STAT("busy_ns", busy_ns)
+
 static const struct sys_attr disk_attrs[] = {
-    SYS_ATTR("size", uint64_t, 0444, entry_size_get),
-    SYS_ATTR("lba_size", uint64_t, 0444, entry_lba_size_get),
+    ENTRY_COMMON_ATTRS,
 };
 
 static const struct sys_attr part_attrs[] = {
-    SYS_ATTR("size", uint64_t, 0444, entry_size_get),
-    SYS_ATTR("lba_size", uint64_t, 0444, entry_lba_size_get),
+    ENTRY_COMMON_ATTRS,
     SYS_ATTR_ARRAY(
         "parttype",
         uint8_t,

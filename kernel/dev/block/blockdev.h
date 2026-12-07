@@ -42,6 +42,7 @@ struct bio {
     _Atomic(size_t) pending;
     _Atomic(uint64_t) short_offset;
     _Atomic(errno_t) child_status;
+    bool accounted;
     struct event event; // Event for poll.
     size_t max_segs;
     size_t num_segs; // Counter for `segs`.
@@ -61,6 +62,14 @@ struct blockdev_ops {
     void (*destroy)(struct blockdev* dev);
 };
 
+struct blockdev_stats {
+    _Atomic(uint64_t) ops[BIO_WRITE + 1];
+    _Atomic(uint64_t) bytes[BIO_WRITE + 1];
+    _Atomic(uint64_t) busy_ns;
+    _Atomic(uint64_t) busy_start;
+    _Atomic(uint32_t) inflight;
+};
+
 struct blockdev {
     struct vmo cache;
     const struct blockdev_ops* ops;
@@ -69,6 +78,7 @@ struct blockdev {
     uint64_t lba_count;
     struct blockdev_limits limits;
     _Atomic(bool) claimed;
+    struct blockdev_stats stats;
     struct sys_node* sys;
 };
 
