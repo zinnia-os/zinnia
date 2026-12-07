@@ -12,7 +12,8 @@
 #include <mem/vma.h>
 #include <string.h>
 
-static void inode_to_cpu(struct ext2_inode* dst, const struct ext2_inode* src) {
+// Converts an inode between disk and CPU byte order. This works in both directions.
+static void inode_swap(struct ext2_inode* dst, const struct ext2_inode* src) {
     *dst = (struct ext2_inode){
         .i_mode = le16_to_cpu(src->i_mode),
         .i_uid = le16_to_cpu(src->i_uid),
@@ -67,12 +68,52 @@ errno_t ext2_read_inode(struct ext2_super* sb, uint32_t ino, struct ext2_inode* 
     if (status)
         return status;
 
-    inode_to_cpu(out, (struct ext2_inode*)((uint8_t*)buf->data + offset));
+    inode_swap(out, (struct ext2_inode*)((uint8_t*)buf->data + offset));
     buf_drop(buf);
     return 0;
 }
 
-// TODO: ext2_write_inode, ext2_store, ext2_set_size, ext2_touch.
+errno_t ext2_write_inode(struct ext2_super* sb, uint32_t ino, const struct ext2_inode* raw, bool clear) {
+    uint64_t blkno;
+    size_t offset;
+    errno_t status = inode_location(sb, ino, &blkno, &offset);
+    if (status)
+        return status;
+
+    struct buf* buf;
+    status = buf_read(sb->dev, blkno, sb->block_size, &buf);
+    if (status)
+        return status;
+    uint8_t* slot = (uint8_t*)buf->data + offset;
+    // A new inode shouldn't inherit whatever the old one left past the end of our struct.
+    if (clear)
+        memset(slot, 0, sb->inode_size);
+    inode_swap((struct ext2_inode*)slot, raw);
+    buf_mark_dirty(buf);
+    buf_drop(buf);
+    return 0;
+}
+
+errno_t ext2_store(struct ext2_inode_info* info) {
+    return ext2_write_inode(info->sb, info->ino, &info->raw, false);
+}
+
+void ext2_set_size(struct ext2_inode_info* info, uint64_t size) {
+    info->raw.i_size = size;
+    // Only regular files use the high size field.
+    if ((info->raw.i_mode & __S_IFMT) == __S_IFREG) {
+        info->raw.i_size_high = size >> 32;
+        if (size >= EXT2_LARGE_FILE_THRESHOLD)
+            ext2_note_large_file(info->sb);
+    }
+}
+
+void ext2_touch(struct ext2_inode_info* info, bool modify) {
+    const uint32_t now = ext2_now();
+    info->raw.i_ctime = now;
+    if (modify)
+        info->raw.i_mtime = now;
+}
 
 void ext2_update_vnode(struct vfs_node* node, struct ext2_inode_info* info) {
     const struct ext2_inode* raw = &info->raw;

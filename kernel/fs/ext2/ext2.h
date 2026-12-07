@@ -233,9 +233,17 @@ uint32_t ext2_now();
 
 bool ext2_valid_block(struct ext2_super* sb, uint32_t block);
 
-// TODO: Add block/inode allocation.
+errno_t ext2_alloc_block(struct ext2_super* sb, uint32_t goal_group, uint32_t* out);
+errno_t ext2_free_block(struct ext2_super* sb, uint32_t block);
+errno_t ext2_alloc_inode(struct ext2_super* sb, uint32_t goal_group, bool dir, uint32_t* out);
+errno_t ext2_free_inode(struct ext2_super* sb, uint32_t ino, bool dir);
+void ext2_note_large_file(struct ext2_super* sb);
 
 errno_t ext2_read_inode(struct ext2_super* sb, uint32_t ino, struct ext2_inode* out);
+errno_t ext2_write_inode(struct ext2_super* sb, uint32_t ino, const struct ext2_inode* raw, bool clear);
+errno_t ext2_store(struct ext2_inode_info* info);
+void ext2_set_size(struct ext2_inode_info* info, uint64_t size);
+void ext2_touch(struct ext2_inode_info* info, bool modify);
 void ext2_update_vnode(struct vfs_node* node, struct ext2_inode_info* info);
 bool ext2_has_blocks(struct ext2_inode_info* info);
 

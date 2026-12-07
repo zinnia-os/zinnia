@@ -23,13 +23,222 @@ bool ext2_valid_block(struct ext2_super* sb, uint32_t block) {
     return block >= sb->first_data_block && block < sb->blocks_count;
 }
 
+static void super_location(struct ext2_super* sb, uint64_t* blkno, size_t* offset) {
+    *blkno = EXT2_SUPER_OFFSET / sb->block_size;
+    *offset = EXT2_SUPER_OFFSET % sb->block_size;
+}
+
 static void group_desc_location(struct ext2_super* sb, uint32_t group, uint64_t* blkno, size_t* offset) {
     const uint64_t byte = (uint64_t)group * sizeof(struct ext2_group_desc);
     *blkno = sb->first_data_block + 1 + byte / sb->block_size;
     *offset = byte % sb->block_size;
 }
 
-// TODO: write_metadata and block/inode alloc.
+static errno_t write_metadata(struct ext2_super* sb, bool clean) {
+    uint64_t blkno;
+    size_t offset;
+    struct buf* buf;
+
+    mutex_lock(&sb->alloc_lock);
+    super_location(sb, &blkno, &offset);
+    errno_t status = buf_read(sb->dev, blkno, sb->block_size, &buf);
+    if (status)
+        goto out;
+
+    struct ext2_super_block* disk = (struct ext2_super_block*)((uint8_t*)buf->data + offset);
+    disk->s_free_blocks_count = cpu_to_le32(sb->free_blocks);
+    disk->s_free_inodes_count = cpu_to_le32(sb->free_inodes);
+    disk->s_feature_ro_compat = cpu_to_le32(sb->feature_ro_compat);
+    disk->s_mnt_count = cpu_to_le16(sb->mnt_count);
+    // Leaving the valid bit off while mounted makes a crash show up as unclean.
+    disk->s_state = cpu_to_le16(clean ? sb->state : sb->state & ~EXT2_VALID_FS);
+    disk->s_wtime = cpu_to_le32(ext2_now());
+    buf_mark_dirty(buf);
+    buf_drop(buf);
+
+    for (uint32_t i = 0; i < sb->group_count; i++) {
+        group_desc_location(sb, i, &blkno, &offset);
+        status = buf_read(sb->dev, blkno, sb->block_size, &buf);
+        if (status)
+            goto out;
+
+        const struct ext2_group* group = &sb->groups[i];
+        struct ext2_group_desc* desc = (struct ext2_group_desc*)((uint8_t*)buf->data + offset);
+        desc->bg_free_blocks_count = cpu_to_le16(group->free_blocks);
+        desc->bg_free_inodes_count = cpu_to_le16(group->free_inodes);
+        desc->bg_used_dirs_count = cpu_to_le16(group->used_dirs);
+        buf_mark_dirty(buf);
+        buf_drop(buf);
+    }
+
+out:
+    mutex_unlock(&sb->alloc_lock);
+    return status;
+}
+
+// Sets the first clear bit in [`start`, `end`) of the bitmap at `bitmap_block`.
+static errno_t bitmap_alloc(struct ext2_super* sb, uint32_t bitmap_block, uint32_t start, uint32_t end, uint32_t* out) {
+    struct buf* buf;
+    errno_t status = buf_read(sb->dev, bitmap_block, sb->block_size, &buf);
+    if (status)
+        return status;
+
+    uint8_t* bitmap = buf->data;
+    for (uint32_t bit = start; bit < end; bit++) {
+        // Skip whole bytes that are already full.
+        if (bit % 8 == 0 && bitmap[bit / 8] == 0xff) {
+            bit += 7;
+            continue;
+        }
+        if (bitmap[bit / 8] & (1 << (bit % 8)))
+            continue;
+
+        bitmap[bit / 8] |= 1 << (bit % 8);
+        buf_mark_dirty(buf);
+        buf_drop(buf);
+        *out = bit;
+        return 0;
+    }
+
+    buf_drop(buf);
+    return ENOSPC;
+}
+
+// Clears `bit` in the bitmap at `bitmap_block`, or fails with EUCLEAN if it is already clear.
+static errno_t bitmap_free(struct ext2_super* sb, uint32_t bitmap_block, uint32_t bit) {
+    struct buf* buf;
+    errno_t status = buf_read(sb->dev, bitmap_block, sb->block_size, &buf);
+    if (status)
+        return status;
+
+    uint8_t* bitmap = buf->data;
+    if (!(bitmap[bit / 8] & (1 << (bit % 8)))) {
+        buf_drop(buf);
+        return EUCLEAN;
+    }
+
+    bitmap[bit / 8] &= ~(1 << (bit % 8));
+    buf_mark_dirty(buf);
+    buf_drop(buf);
+    return 0;
+}
+
+errno_t ext2_alloc_block(struct ext2_super* sb, uint32_t goal_group, uint32_t* out) {
+    errno_t status = ENOSPC;
+
+    mutex_lock(&sb->alloc_lock);
+    for (uint32_t i = 0; i < sb->group_count; i++) {
+        const uint32_t g = (goal_group + i) % sb->group_count;
+        struct ext2_group* group = &sb->groups[g];
+        // Start looking in the goal group to keep a file's blocks close together.
+        if (group->free_blocks == 0)
+            continue;
+
+        const uint32_t first = sb->first_data_block + g * sb->blocks_per_group;
+        // The last group can be shorter than the others.
+        const uint32_t count = MIN(sb->blocks_per_group, sb->blocks_count - first);
+        uint32_t bit;
+        status = bitmap_alloc(sb, group->block_bitmap, 0, count, &bit);
+        if (!status) {
+            group->free_blocks--;
+            sb->free_blocks--;
+            *out = first + bit;
+            break;
+        }
+        if (status != ENOSPC)
+            break;
+
+        log_warn("Group %u claims %u free blocks, but its bitmap is full\n", g, group->free_blocks);
+        group->free_blocks = 0;
+    }
+    mutex_unlock(&sb->alloc_lock);
+    return status;
+}
+
+errno_t ext2_free_block(struct ext2_super* sb, uint32_t block) {
+    if (!ext2_valid_block(sb, block))
+        return EUCLEAN;
+
+    const uint32_t relative = block - sb->first_data_block;
+    const uint32_t g = relative / sb->blocks_per_group;
+
+    // A dirty cached copy would scribble over the block's next owner on writeback.
+    buf_invalidate(sb->dev, block, sb->block_size);
+
+    mutex_lock(&sb->alloc_lock);
+    struct ext2_group* group = &sb->groups[g];
+    errno_t status = bitmap_free(sb, group->block_bitmap, relative % sb->blocks_per_group);
+    if (!status) {
+        group->free_blocks++;
+        sb->free_blocks++;
+    } else if (status == EUCLEAN) {
+        log_warn("Freeing block %u which is already free\n", block);
+    }
+    mutex_unlock(&sb->alloc_lock);
+    return status;
+}
+
+errno_t ext2_alloc_inode(struct ext2_super* sb, uint32_t goal_group, bool dir, uint32_t* out) {
+    errno_t status = ENOSPC;
+
+    mutex_lock(&sb->alloc_lock);
+    for (uint32_t i = 0; i < sb->group_count; i++) {
+        const uint32_t g = (goal_group + i) % sb->group_count;
+        struct ext2_group* group = &sb->groups[g];
+        if (group->free_inodes == 0)
+            continue;
+
+        // Only hand out inodes in [`first_ino`, `inodes_count`].
+        const uint32_t first = g * sb->inodes_per_group + 1;
+        const uint32_t start = sb->first_ino > first ? sb->first_ino - first : 0;
+        const uint32_t end = sb->inodes_count >= first ? MIN(sb->inodes_per_group, sb->inodes_count - first + 1) : 0;
+        uint32_t bit;
+        status = bitmap_alloc(sb, group->inode_bitmap, start, end, &bit);
+        if (!status) {
+            group->free_inodes--;
+            sb->free_inodes--;
+            if (dir)
+                group->used_dirs++;
+            *out = first + bit;
+            break;
+        }
+        if (status != ENOSPC)
+            break;
+
+        log_warn("Group %u claims %u free inodes, but its bitmap is full\n", g, group->free_inodes);
+        group->free_inodes = 0;
+    }
+    mutex_unlock(&sb->alloc_lock);
+    return status;
+}
+
+errno_t ext2_free_inode(struct ext2_super* sb, uint32_t ino, bool dir) {
+    if (ino == 0 || ino > sb->inodes_count)
+        return EUCLEAN;
+
+    const uint32_t g = ext2_group_of_ino(sb, ino);
+
+    mutex_lock(&sb->alloc_lock);
+    struct ext2_group* group = &sb->groups[g];
+    errno_t status = bitmap_free(sb, group->inode_bitmap, (ino - 1) % sb->inodes_per_group);
+    if (!status) {
+        group->free_inodes++;
+        sb->free_inodes++;
+        if (dir && group->used_dirs > 0)
+            group->used_dirs--;
+    } else if (status == EUCLEAN) {
+        log_warn("Freeing inode %u which is already free\n", ino);
+    }
+    mutex_unlock(&sb->alloc_lock);
+    return status;
+}
+
+void ext2_note_large_file(struct ext2_super* sb) {
+    mutex_lock(&sb->alloc_lock);
+    // Older drivers break on files over 2 GiB.
+    sb->feature_ro_compat |= EXT2_FEATURE_RO_COMPAT_LARGE_FILE;
+    mutex_unlock(&sb->alloc_lock);
+}
 
 static errno_t ext2_super_sync(struct vfs_super_block* base) {
     struct ext2_super* sb = ext2_sb(base);
@@ -65,7 +274,15 @@ static errno_t ext2_super_statvfs(struct vfs_super_block* base, struct __statvfs
 static void ext2_super_destroy(struct vfs_super_block* base) {
     struct ext2_super* sb = ext2_sb(base);
 
-    // TODO: Write back the clean state if writable.
+    // Mark the file system clean again.
+    if (sb->writable && sb->groups) {
+        errno_t status = write_metadata(sb, true);
+        if (!status)
+            status = buf_sync(sb->dev);
+        if (status)
+            log_err("Unable to write back file system state (%i)\n", status);
+    }
+
     blockdev_release(sb->dev);
     blockdev_unref(sb->dev);
     mem_free(sb->groups, sb->group_count * sizeof(struct ext2_group));
