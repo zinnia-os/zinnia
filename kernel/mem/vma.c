@@ -139,6 +139,14 @@ static void carve(struct vma* v, size_t start, size_t end, struct vma_mapping** 
         if (start < m->end_page && m->start_page < end) {
             unmap_pages(v, MAX(start, m->start_page), MIN(end, m->end_page));
 
+            // A mapping can overlap the range in four ways:
+            // - it's completely inside and goes away
+            // - it covers the whole range and gets split in two around it
+            // - it only overlaps with its end, which gets cut short
+            // - it only overlaps with its start, which moves up
+            // We change the bounds under the object lock because vma_object_remove_page()
+            // walks them from the object's side.
+
             if (m->start_page >= start && m->end_page <= end) {
                 tailq_remove(&v->mappings, m, link);
                 tailq_insert_tail(dead, m, link);
@@ -278,6 +286,7 @@ errno_t vma_unmap(struct vma* v, uintptr_t vaddr, size_t size) {
     pmap_shootdown(&v->pmap);
     rwlock_write_unlock(&v->lock);
 
+    // Dropping the last object reference can write back its pages, which we'd rather not do under the lock.
     free_mappings(&dead);
     mem_free(spare, sizeof(*spare));
     return 0;
@@ -299,6 +308,8 @@ static enum pte_flags prot_to_pte(struct vma* v, enum prot_flags prot) {
 static void reprotect_pages(struct vma* v, const struct vma_mapping* m) {
     const size_t pgsz = page_size();
     const bool none = !(m->prot & (PROT_READ | PROT_WRITE | PROT_EXEC));
+
+    // Write access only comes back through a fault, which breaks COW and dirties shared pages.
     const enum pte_flags flags = prot_to_pte(v, m->prot & ~PROT_WRITE);
     for (size_t p = m->start_page; p < m->end_page; p++) {
         if (none)
@@ -314,6 +325,7 @@ errno_t vma_protect(struct vma* v, uintptr_t vaddr, size_t size, enum prot_flags
     if (status)
         return status;
 
+    // Each end of the range might split a mapping.
     struct vma_mapping* spares[2] = {mapping_alloc(), mapping_alloc()};
     if (!spares[0] || !spares[1]) {
         mem_free(spares[0], sizeof(*spares[0]));
@@ -321,6 +333,7 @@ errno_t vma_protect(struct vma* v, uintptr_t vaddr, size_t size, enum prot_flags
         return ENOMEM;
     }
 
+    // POSIX wants ENOMEM when part of the range isn't mapped.
     rwlock_write_lock(&v->lock);
     if (!range_mapped(v, start, end)) {
         rwlock_write_unlock(&v->lock);
@@ -354,10 +367,12 @@ void vma_object_remove_page(struct vmo* object, uint64_t index, phys_t phys, boo
 
         struct pmap* pmap = &m->vma->pmap;
         const uintptr_t va = (m->start_page + (index - m->offset_page)) * pgsz;
+        // A private mapping might have its own copy of the page by now.
         phys_t current;
         if (pmap_extract(pmap, va, &current) || current != phys)
             continue;
 
+        // Writeback only needs the next write to fault, but truncation needs the page gone.
         if (protect)
             pmap_protect(pmap, va, prot_to_pte(m->vma, m->prot & ~PROT_WRITE));
         else
@@ -405,6 +420,7 @@ static errno_t enter(struct vma* v, size_t page, phys_t phys, enum pte_flags fla
 }
 
 static errno_t prepare_amap(struct vma* v, size_t page) {
+    // Swapping out the amap needs the address space locked for writing.
     errno_t status = 0;
     rwlock_write_lock(&v->lock);
     struct vma_mapping* m = find_mapping(v, page);
@@ -415,6 +431,7 @@ static errno_t prepare_amap(struct vma* v, size_t page) {
             if (!status)
                 m->flags &= ~VMA_NEEDS_COPY;
         } else if (m->flags & VMA_NEEDS_COPY) {
+            // Whoever is left last after a fork can just keep the amap.
             if (amap_is_shared(m->amap)) {
                 struct amap* copy;
                 status = amap_copy(m->amap, m->amap_offset, m->end_page - m->start_page, &copy);
@@ -441,6 +458,7 @@ static errno_t fault_anon(
     bool write,
     phys_t* out
 ) {
+    // Writing straight into the anon is only safe when nobody else can see it.
     bool writable = !(m->flags & VMA_NEEDS_COPY) && atomic_load(&anon->rc, ATOMIC_ACQUIRE) == 1;
     if (write && !writable) {
         struct vm_anon* copy;
@@ -481,6 +499,8 @@ static errno_t fault_promote(
 
     struct vm_anon* anon;
     status = anon_new(src, &anon);
+
+    // Pages from a lookup hook are raw physical memory and were never held.
     if (src && !obj->pager->lookup)
         vmo_put_page(src);
     if (status)
@@ -513,6 +533,8 @@ static errno_t fault_object(struct vma* v, struct vma_mapping* m, size_t page, s
         return status;
 
     const bool writable = shared && (write || !obj->pager->put_pages);
+
+    // We retry if truncation took the page away while we weren't holding the object lock.
     mutex_lock(&obj->lock);
     if (radix_lookup(&obj->pages, index) == pg) {
         *out = page_addr(pg);
@@ -535,11 +557,13 @@ static errno_t fault(struct vma* v, size_t page, enum fault_kind kind, bool forc
             rwlock_read_unlock(&v->lock);
             return EFAULT;
         }
+
         if (!force && !can_access(m->prot, kind)) {
             rwlock_read_unlock(&v->lock);
             return EACCES;
         }
 
+        // Private writes and anonymous memory need an amap of our own first.
         const bool shared = m->flags & VMA_SHARED;
         if (!shared && (write || !m->object) && (!m->amap || (m->flags & VMA_NEEDS_COPY))) {
             rwlock_read_unlock(&v->lock);
@@ -671,6 +695,7 @@ errno_t vma_map(
         .object = vmo,
         .vma = vma,
         .prot = prot,
+        // Callers don't get to set internal flags like VMA_NEEDS_COPY.
         .flags = flags & VMA_SHARED,
     };
     if (vmo)
@@ -737,6 +762,8 @@ errno_t vma_fork(struct vma* src, struct vma** out) {
             return ENOMEM;
         }
 
+        // The child shares our private anons now.
+        // The next write on either side will fault and copy the page.
         if (!(m->flags & VMA_SHARED) && m->amap) {
             m->flags |= VMA_NEEDS_COPY;
             if ((m->prot & PROT_WRITE) && protect_anons(src, m))

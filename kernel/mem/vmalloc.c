@@ -134,6 +134,7 @@ static void vm_seg_release(struct vm_seg* seg) {
 }
 
 static void vm_purge() {
+    // A single shootdown covers every dirty range at once.
     pmap_shootdown(&kernel_vma.pmap);
 
     struct vm_seg* seg;
@@ -145,6 +146,8 @@ static void vm_purge() {
 }
 
 static struct vm_seg* vm_find(size_t size) {
+    // Any segment on a list above our size class fits for sure.
+    // If those are all empty, we fall back to a first fit within our own class.
     const size_t floor = vm_log2(size);
     const size_t start = (size & (size - 1)) ? floor + 1 : floor;
     const uint64_t mask = start < VM_FREELISTS ? vm_freemap & (~0ull << start) : 0;
@@ -169,6 +172,7 @@ uintptr_t vm_alloc(size_t length) {
         return 0;
     }
 
+    // Freed ranges only come back after a shootdown, which we put off until we really need the space.
     struct vm_seg* seg = vm_find(size);
     if (!seg && !tailq_empty(&vm_dirty)) {
         vm_purge();
@@ -220,6 +224,7 @@ void vm_free(uintptr_t addr, size_t length) {
         seg->size
     );
 
+    // Other CPUs might still have stale TLB entries for this range until the next purge.
     tailq_remove(bucket, seg, link);
     vm_nbusy--;
     seg->state = VM_SEG_DIRTY;
@@ -285,6 +290,7 @@ static void vm_periodic(struct work*) {
     mutex_unlock(&vm_lock);
 
     const size_t desired = MIN(MAX(busy ? (size_t)2 << vm_log2(busy) : 1, VM_HASH_MIN), VM_HASH_MAX);
+
     if (desired >= current * 2 || desired * 4 <= current)
         vm_rehash(desired);
 

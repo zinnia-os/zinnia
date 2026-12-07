@@ -14,6 +14,7 @@ errno_t anon_new(struct page* src, struct vm_anon** out) {
         return ENOMEM;
 
     struct page* page;
+    // No need to zero the new page if we're copying the contents from `src`.
     errno_t status = page_alloc(src ? ALLOC_NOZERO : 0, &page);
     if (status) {
         mem_free(anon, sizeof(*anon));
@@ -62,6 +63,9 @@ void amap_unref(struct amap* amap) {
     if (!refcount_dec(&amap->rc))
         return;
 
+    // Nothing can possibly hold the amap at this point, so it's totally safe to
+    // access it without taking any locks.
+
     struct vm_anon* batch[32];
     uint64_t slots[32];
     size_t found;
@@ -97,6 +101,8 @@ errno_t amap_copy(struct amap* src, size_t offset, size_t num_slots, struct amap
         for (size_t i = 0; i < found && status == 0; i++) {
             if (slots[i] >= offset + num_slots)
                 goto done;
+
+            // Both amaps share the anon now and whoever writes first gets their own page in fault_anon().
             status = radix_insert(&copy->anons, slots[i] - offset, batch[i]);
             if (!status)
                 anon_ref(batch[i]);

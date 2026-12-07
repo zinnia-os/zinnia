@@ -30,6 +30,7 @@ static const struct vmo_pager_ops anon_pager;
 static _Atomic(size_t) cached_pages;
 
 static void cache_account(struct vmo* vmo, bool add) {
+    // Anonymous memory doesn't count as page cache.
     if (vmo->pager == &anon_pager)
         return;
     if (add)
@@ -64,6 +65,7 @@ void vmo_unref(struct vmo* obj) {
     if (!refcount_dec(&obj->rc))
         return;
 
+    // Dirty pages get one last chance to reach the backing store before they're gone.
     if (obj->pager->put_pages) {
         errno_t status = vmo_sync(obj, 0, UINT64_MAX);
         if (status)
@@ -74,6 +76,7 @@ void vmo_unref(struct vmo* obj) {
 }
 
 static void mark_dirty(struct vmo* vmo, struct page* page, uint64_t index) {
+    // Tracking dirtiness would be pointless if we couldn't writeback anything...
     if (!vmo->pager->put_pages)
         return;
     atomic_fetch_or(&page->flags, PAGE_DIRTY, ATOMIC_RELAXED);
@@ -136,6 +139,7 @@ static errno_t fill(struct vmo* vmo, uint64_t index, enum vmo_access access, str
         pages[i] = page;
     }
 
+    // The pager could wait on I/O, but other accessors shouldn't have to wait on our operation to finish.
     page_hold(pages[0]);
     mutex_unlock(&vmo->lock);
 
@@ -144,6 +148,8 @@ static errno_t fill(struct vmo* vmo, uint64_t index, enum vmo_access access, str
     if (read)
         status = vmo->pager->get_pages(vmo, index, pages, count, &valid);
 
+    // The pager can fill fewer pages than we asked for.
+    // This is the case for example at the end of a file.
     mutex_lock(&vmo->lock);
     for (size_t i = 0; i < count; i++) {
         if (status || i >= valid) {
@@ -153,6 +159,7 @@ static errno_t fill(struct vmo* vmo, uint64_t index, enum vmo_access access, str
             page_unhold(pages[i]);
             continue;
         }
+        // Only the page the caller asked for is about to be written.
         if (i == 0 && access == VMO_WRITE)
             mark_dirty(vmo, pages[i], index);
         page_unbusy(pages[i]);
@@ -169,10 +176,13 @@ static errno_t fill(struct vmo* vmo, uint64_t index, enum vmo_access access, str
 }
 
 static struct page* lookup_fast(struct vmo* vmo, uint64_t index) {
+    // The epoch keeps the tree nodes alive.
     epoch_enter();
     struct page* page = radix_lookup(&vmo->pages, index);
     if (page && !page_try_hold(page))
         page = nullptr;
+
+    // The page might already belong to someone else by the time we hold it.
     const bool valid =
         page && radix_lookup(&vmo->pages, index) == page && !(atomic_load(&page->flags, ATOMIC_ACQUIRE) & PAGE_BUSY);
     epoch_exit();
@@ -185,9 +195,11 @@ static struct page* lookup_fast(struct vmo* vmo, uint64_t index) {
 }
 
 errno_t vmo_get_page(struct vmo* vmo, uint64_t index, enum vmo_access access, struct page** out) {
+    // Objects with a lookup hook map physical memory directly and have no pages of their own.
     if (vmo->pager->lookup)
         return ENOTSUP;
 
+    // Writes need the lock anyway to mark the page dirty.
     if (access != VMO_WRITE) {
         struct page* page = lookup_fast(vmo, index);
         if (page) {
@@ -352,6 +364,7 @@ errno_t vmo_sync(struct vmo* vmo, uint64_t first, uint64_t end) {
             continue;
         }
 
+        // Dirty neighbors (that aren't busy) are done in the same write.
         size_t count = 1;
         run[0] = found;
         while (count < max && index + count < end && index + count != 0) {
@@ -375,6 +388,8 @@ errno_t vmo_sync(struct vmo* vmo, uint64_t first, uint64_t end) {
         mutex_lock(&vmo->lock);
         for (size_t i = 0; i < count; i++) {
             radix_tag_clear(&vmo->pages, index + i, RADIX_TAG_WRITEBACK);
+
+            // The write failed and the data still only lives in memory.
             if (status)
                 mark_dirty(vmo, run[i], index + i);
             page_unbusy(run[i]);
@@ -382,6 +397,7 @@ errno_t vmo_sync(struct vmo* vmo, uint64_t first, uint64_t end) {
         }
         if (status && !result)
             result = status;
+
         first = index + count;
         if (first == 0)
             break;
@@ -404,6 +420,7 @@ void vmo_truncate(struct vmo* vmo, uint64_t length) {
             wait_busy(vmo, page);
             continue;
         }
+
         vma_object_remove_page(vmo, index, page_addr(page), false);
         radix_remove(&vmo->pages, index);
         cache_account(vmo, false);
@@ -412,6 +429,7 @@ void vmo_truncate(struct vmo* vmo, uint64_t length) {
         first = index + 1;
     }
 
+    // The rest of the last page has to read back as zeroes if the object grows again.
     if (length % pgsz != 0) {
         while (true) {
             struct page* tail = radix_lookup(&vmo->pages, length / pgsz);
