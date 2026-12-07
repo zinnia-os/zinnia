@@ -6,6 +6,7 @@
 #include <lib/atomic.h>
 #include <lib/console.h>
 #include <lib/epoch.h>
+#include <lib/futex.h>
 #include <lib/hashmap.h>
 #include <lib/irq.h>
 #include <lib/percpu.h>
@@ -16,10 +17,12 @@
 #include <lib/tunable.h>
 #include <lib/utils.h>
 #include <mem/alloc.h>
+#include <mem/usercopy.h>
 #include <mem/vma.h>
 #include <mem/vmo.h>
 #include <syscalls/syscall.h>
 #include <stdcountof.h>
+#include <stdint.h>
 #include <string.h>
 #include <zinnia/wait.h>
 
@@ -773,7 +776,7 @@ static void thread_start(uintptr_t info) {
     sched_to_user(info);
 }
 
-errno_t process_thread_create(uintptr_t ip, uintptr_t sp, size_t* out_tid) {
+errno_t process_thread_create(uintptr_t ip, uintptr_t sp, __user int* tid_ptr, size_t* out_tid) {
     struct task* self = percpu_get()->sched.current;
     struct task_start_info* start = mem_alloc(sizeof(*start), 0);
     if (!start)
@@ -789,12 +792,26 @@ errno_t process_thread_create(uintptr_t ip, uintptr_t sp, size_t* out_tid) {
     }
     atomic_store(&task->signals.mask, atomic_load(&self->signals.mask, ATOMIC_RELAXED), ATOMIC_RELAXED);
 
+    // Write the TID first before adding the task, because the thread could exit immediately.
+    if (tid_ptr) {
+        const int tid = task->id;
+        usercopy_write(tid_ptr, &tid, sizeof(tid));
+    }
+
     *out_tid = task->id;
     sched_add_task(&percpu_get()->sched, task);
     return 0;
 }
 
-void process_thread_exit() {
+void process_thread_exit(__user int* tid_ptr) {
+    // Tell userspace that the thread is exiting:
+    if (tid_ptr) {
+        const int zero = 0;
+        // We write 0 to the tid_ptr and wake a futex waiting on that address.
+        if (usercopy_write(tid_ptr, &zero, sizeof(zero)))
+            futex_wake(percpu_get()->sched.current->space, (uintptr_t)tid_ptr, SIZE_MAX);
+    }
+
     struct process* proc = process_current();
     spin_lock(&proc->tasks_lock);
     const bool last = --proc->thread_count == 0;

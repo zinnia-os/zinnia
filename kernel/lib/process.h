@@ -6,6 +6,7 @@
 #include <fs/poll.h>
 #include <fs/vfs.h>
 #include <lib/atomic.h>
+#include <lib/compiler.h>
 #include <lib/condvar.h>
 #include <lib/errno.h>
 #include <lib/mutex.h>
@@ -123,9 +124,9 @@ errno_t process_fexec(
     const char** envp,
     arch_context_t* ctx
 );
-errno_t process_thread_create(uintptr_t ip, uintptr_t sp, size_t* out_tid);
+errno_t process_thread_create(uintptr_t ip, uintptr_t sp, __user int* tid_ptr, size_t* out_tid);
 [[noreturn]]
-void process_thread_exit();
+void process_thread_exit(__user int* tid_ptr);
 [[noreturn]]
 void process_exit(int status);
 [[noreturn]]

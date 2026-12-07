@@ -818,18 +818,18 @@ struct syscall_ret sys_getrusage(int who, __user struct __rusage* usage) {
     return ret;
 }
 
-struct syscall_ret sys_thread_create(uintptr_t entry, uintptr_t stack) {
+struct syscall_ret sys_thread_create(uintptr_t entry, uintptr_t stack, __user int* tid_ptr) {
     struct syscall_ret ret = {};
 
     size_t tid = 0;
-    ret.error = process_thread_create(entry, stack, &tid);
+    ret.error = process_thread_create(entry, stack, tid_ptr, &tid);
     if (!ret.error)
         ret.value = tid;
     return ret;
 }
 
-struct syscall_ret sys_thread_exit() {
-    process_thread_exit();
+struct syscall_ret sys_thread_exit(__user int* tid_ptr) {
+    process_thread_exit(tid_ptr);
 }
 
 struct syscall_ret sys_thread_kill(pid_t pid, pid_t tid, signal_t sig) {
