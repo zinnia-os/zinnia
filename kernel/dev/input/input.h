@@ -47,4 +47,6 @@ void input_set_capability(struct input_dev* dev, enum input_ev_type type, uint16
 errno_t input_dev_register(struct input_dev* dev);
 void input_report(struct input_dev* dev, enum input_ev_type type, uint16_t code, int32_t value);
 
+void input_keymap_event(enum input_ev_type type, uint16_t code, int32_t value);
+
 INIT_EXTERN(input_stage);

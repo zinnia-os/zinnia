@@ -86,7 +86,8 @@ void input_report(struct input_dev* dev, enum input_ev_type type, uint16_t code,
     mutex_unlock(&dev->lock);
 
     poll_event_notify(&dev->read_event);
-    // TODO: Feed key events to the VT console.
+    // The console gets every key, even if nobody has the device open.
+    input_keymap_event(type, code, value);
 }
 
 static errno_t evdev_read(struct vfs_file* file, iovec_iter_t* buffer, uint64_t offset, ssize_t* out_read) {
