@@ -10,7 +10,12 @@
 #include <mem/alloc.h>
 #include <mem/page.h>
 #include <mem/vma.h>
+#include <stdcountof.h>
 #include <string.h>
+
+static void* const FRESH = (void*)1;
+
+constexpr size_t FRESH_BATCH = 16;
 
 // Converts an inode between disk and CPU byte order. This works in both directions.
 static void inode_swap(struct ext2_inode* dst, const struct ext2_inode* src) {
@@ -184,8 +189,64 @@ static size_t block_path(struct ext2_super* sb, uint64_t lblk, uint32_t offsets[
     return 0;
 }
 
-// TODO: Block allocation in ext2_bmap.
-errno_t ext2_bmap(struct ext2_inode_info* info, uint64_t lblk, uint32_t* out) {
+static errno_t alloc_mapped(struct ext2_inode_info* info, bool indirect, uint32_t* out) {
+    struct ext2_super* sb = info->sb;
+    errno_t status = ext2_alloc_block(sb, ext2_group_of_ino(sb, info->ino), out);
+    if (status)
+        return status;
+
+    // New indirect blocks get zeroed, stale pointers would look like mapped blocks.
+    if (indirect) {
+        struct buf* buf;
+        status = buf_get(sb->dev, *out, sb->block_size, &buf);
+        if (status) {
+            ext2_free_block(sb, *out);
+            return status;
+        }
+        buf_mark_dirty(buf);
+        buf_drop(buf);
+    }
+
+    // i_blocks counts 512-byte sectors.
+    info->raw.i_blocks += sb->block_size / EXT2_SECTOR_SIZE;
+    return 0;
+}
+
+static errno_t alloc_data(struct ext2_inode_info* info, uint64_t lblk, uint32_t* out) {
+    errno_t status = alloc_mapped(info, false, out);
+    // Only regular files go through the page cache.
+    if (status || (info->raw.i_mode & __S_IFMT) != __S_IFREG)
+        return status;
+
+    // Reads see zeros until real data lands in this block.
+    status = radix_insert(&info->fresh, lblk, FRESH);
+    if (status) {
+        ext2_free_block(info->sb, *out);
+        info->raw.i_blocks -= info->sb->block_size / EXT2_SECTOR_SIZE;
+    }
+    return status;
+}
+
+// Checks `*block`, or allocates it if it's a hole and `alloc` is set.
+static errno_t map_entry(
+    struct ext2_inode_info* info,
+    uint64_t lblk,
+    bool alloc,
+    bool leaf,
+    uint32_t* block,
+    bool* out_hole
+) {
+    *out_hole = false;
+    if (*block)
+        return ext2_valid_block(info->sb, *block) ? 0 : EUCLEAN;
+    if (!alloc) {
+        *out_hole = true;
+        return 0;
+    }
+    return leaf ? alloc_data(info, lblk, block) : alloc_mapped(info, true, block);
+}
+
+errno_t ext2_bmap(struct ext2_inode_info* info, uint64_t lblk, bool alloc, uint32_t* out) {
     struct ext2_super* sb = info->sb;
 
     uint32_t offsets[4];
@@ -194,30 +255,40 @@ errno_t ext2_bmap(struct ext2_inode_info* info, uint64_t lblk, uint32_t* out) {
         return EFBIG;
 
     // A zero entry at any level is a hole.
+    bool hole;
     uint32_t block = info->raw.i_block[offsets[0]];
-    if (!block) {
+    errno_t status = map_entry(info, lblk, alloc, depth == 1, &block, &hole);
+    if (status)
+        return status;
+    if (hole) {
         *out = 0;
         return 0;
     }
-    if (!ext2_valid_block(sb, block))
-        return EUCLEAN;
+    info->raw.i_block[offsets[0]] = block;
 
     for (size_t level = 1; level < depth; level++) {
         struct buf* buf;
-        errno_t status = buf_read(sb->dev, block, sb->block_size, &buf);
+        status = buf_read(sb->dev, block, sb->block_size, &buf);
         if (status)
             return status;
 
-        const uint32_t next = le32_to_cpu(((uint32_t*)buf->data)[offsets[level]]);
+        uint32_t* entries = buf->data;
+        const uint32_t old = le32_to_cpu(entries[offsets[level]]);
+        uint32_t next = old;
+        status = map_entry(info, lblk, alloc, level + 1 == depth, &next, &hole);
+        // Write new entries back into the parent block.
+        if (!status && next != old) {
+            entries[offsets[level]] = cpu_to_le32(next);
+            buf_mark_dirty(buf);
+        }
         buf_drop(buf);
 
-        if (!next) {
+        if (status)
+            return status;
+        if (hole) {
             *out = 0;
             return 0;
         }
-        if (!ext2_valid_block(sb, next))
-            return EUCLEAN;
-
         block = next;
     }
 
@@ -225,7 +296,141 @@ errno_t ext2_bmap(struct ext2_inode_info* info, uint64_t lblk, uint32_t* out) {
     return 0;
 }
 
-// TODO: ext2_truncate_blocks.
+static errno_t free_tree(struct ext2_super* sb, uint32_t block, size_t level, uint32_t* freed) {
+    if (!ext2_valid_block(sb, block))
+        return EUCLEAN;
+
+    errno_t status = 0;
+    if (level > 0) {
+        struct buf* buf;
+        status = buf_read(sb->dev, block, sb->block_size, &buf);
+        if (status)
+            return status;
+        const uint32_t* entries = buf->data;
+        for (size_t i = 0; i < sb->block_size / sizeof(uint32_t) && !status; i++) {
+            const uint32_t child = le32_to_cpu(entries[i]);
+            if (child)
+                status = free_tree(sb, child, level - 1, freed);
+        }
+        buf_drop(buf);
+        if (status)
+            return status;
+    }
+
+    status = ext2_free_block(sb, block);
+    if (!status)
+        (*freed)++;
+    return status;
+}
+
+static errno_t truncate_tree(
+    struct ext2_super* sb,
+    uint32_t* slot,
+    size_t level,
+    uint64_t base,
+    uint64_t keep,
+    uint32_t* freed
+) {
+    const uint32_t block = *slot;
+    if (!block)
+        return 0;
+    if (!ext2_valid_block(sb, block))
+        return EUCLEAN;
+
+    const uint64_t ptrs = sb->block_size / sizeof(uint32_t);
+    uint64_t span = 1;
+    for (size_t i = 1; i < level; i++)
+        span *= ptrs;
+    // Nothing under this block gets cut.
+    if (base + span * ptrs <= keep)
+        return 0;
+
+    struct buf* buf;
+    errno_t status = buf_read(sb->dev, block, sb->block_size, &buf);
+    if (status)
+        return status;
+
+    uint32_t* entries = buf->data;
+    bool dirty = false;
+    for (uint64_t i = 0; i < ptrs && !status; i++) {
+        uint32_t child = le32_to_cpu(entries[i]);
+        if (!child)
+            continue;
+
+        const uint64_t entry_base = base + i * span;
+        if (entry_base >= keep) {
+            status = free_tree(sb, child, level - 1, freed);
+            entries[i] = 0;
+            dirty = true;
+        } else if (level > 1) {
+            status = truncate_tree(sb, &child, level - 1, entry_base, keep, freed);
+            if (!child) {
+                entries[i] = 0;
+                dirty = true;
+            }
+        }
+    }
+    if (dirty)
+        buf_mark_dirty(buf);
+    buf_drop(buf);
+
+    // The indirect block itself is past the end too, free it.
+    if (!status && base >= keep) {
+        status = ext2_free_block(sb, block);
+        if (!status) {
+            *slot = 0;
+            (*freed)++;
+        }
+    }
+    return status;
+}
+
+static void drop_fresh(struct ext2_inode_info* info, uint64_t keep) {
+    void* found[FRESH_BATCH];
+    uint64_t indices[FRESH_BATCH];
+    size_t count;
+    // Freed blocks don't need their fresh marks anymore.
+    while ((count = radix_gang_lookup(&info->fresh, keep, countof(found), found, indices)) != 0) {
+        for (size_t i = 0; i < count; i++)
+            radix_remove(&info->fresh, indices[i]);
+    }
+}
+
+errno_t ext2_truncate_blocks(struct ext2_inode_info* info, uint64_t keep) {
+    struct ext2_super* sb = info->sb;
+    struct ext2_inode* raw = &info->raw;
+    const uint64_t ptrs = sb->block_size / sizeof(uint32_t);
+    uint32_t freed = 0;
+    errno_t status = 0;
+
+    drop_fresh(info, keep);
+
+    for (size_t i = 0; i < EXT2_NDIR_BLOCKS && !status; i++) {
+        // Direct blocks first, then the indirect trees.
+        if (i < keep || !raw->i_block[i])
+            continue;
+        status = ext2_free_block(sb, raw->i_block[i]);
+        if (!status) {
+            raw->i_block[i] = 0;
+            freed++;
+        }
+    }
+
+    const uint64_t ind_base = EXT2_NDIR_BLOCKS;
+    const uint64_t dind_base = ind_base + ptrs;
+    const uint64_t tind_base = dind_base + ptrs * ptrs;
+    if (!status)
+        status = truncate_tree(sb, &raw->i_block[EXT2_IND_BLOCK], 1, ind_base, keep, &freed);
+    if (!status)
+        status = truncate_tree(sb, &raw->i_block[EXT2_DIND_BLOCK], 2, dind_base, keep, &freed);
+    if (!status)
+        status = truncate_tree(sb, &raw->i_block[EXT2_TIND_BLOCK], 3, tind_base, keep, &freed);
+
+    const uint32_t sectors = freed * (sb->block_size / EXT2_SECTOR_SIZE);
+    // i_blocks might already be off on disk, don't wrap around.
+    raw->i_blocks = raw->i_blocks > sectors ? raw->i_blocks - sectors : 0;
+    return status;
+}
 
 struct extent {
     struct ext2_super* sb;
@@ -311,11 +516,12 @@ static errno_t info_get_pages(struct vmo* vmo, uint64_t index, struct page** pag
             break;
 
         uint32_t block;
-        status = ext2_bmap(info, lblk, &block);
+        status = ext2_bmap(info, lblk, false, &block);
         if (status)
             break;
 
-        if (!block) {
+        // Fresh blocks still hold garbage, read them like holes.
+        if (!block || radix_lookup(&info->fresh, lblk)) {
             status = extent_flush(&ext);
             continue;
         }
@@ -350,6 +556,8 @@ static void info_destroy(struct vmo* vmo) {
     condvar_broadcast(&sb->icache_cv);
     mutex_unlock(&sb->icache_lock);
 
+    drop_fresh(info, 0);
+    radix_destroy(&info->fresh);
     vfs_super_block_unref(&sb->base);
     mem_free(info, sizeof(*info));
 }
@@ -377,12 +585,14 @@ static errno_t new_info(
     vfs_super_block_ref(&sb->base);
     info->ino = ino;
     info->raw = *raw;
+    radix_init(&info->fresh);
 
     *out = info;
     return 0;
 }
 
 static void discard_info(struct ext2_inode_info* info) {
+    radix_destroy(&info->fresh);
     vfs_super_block_unref(&info->sb->base);
     mem_free(info, sizeof(*info));
 }
@@ -649,7 +859,7 @@ static errno_t ext2_symlink_read_link(struct vfs_node* node, iovec_iter_t* iter,
         }
     } else {
         uint32_t block;
-        status = ext2_bmap(info, 0, &block);
+        status = ext2_bmap(info, 0, false, &block);
         if (!status && !block)
             status = EUCLEAN;
 

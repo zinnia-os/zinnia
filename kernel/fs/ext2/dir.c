@@ -41,7 +41,7 @@ static errno_t dir_next(struct dir_iter* it, struct ext2_dir_entry** out) {
                 return 0;
             }
 
-            errno_t status = ext2_bmap(it->dir, it->lblk, &it->block);
+            errno_t status = ext2_bmap(it->dir, it->lblk, false, &it->block);
             if (status)
                 return status;
 

@@ -187,6 +187,7 @@ struct ext2_inode_info {
     uint32_t ino;
     struct rwlock lock;
     struct ext2_inode raw;
+    struct radix_tree fresh;
     struct vfs_node* vnode;
 };
 
@@ -247,7 +248,8 @@ void ext2_touch(struct ext2_inode_info* info, bool modify);
 void ext2_update_vnode(struct vfs_node* node, struct ext2_inode_info* info);
 bool ext2_has_blocks(struct ext2_inode_info* info);
 
-errno_t ext2_bmap(struct ext2_inode_info* info, uint64_t lblk, uint32_t* out);
+errno_t ext2_bmap(struct ext2_inode_info* info, uint64_t lblk, bool alloc, uint32_t* out);
+errno_t ext2_truncate_blocks(struct ext2_inode_info* info, uint64_t keep);
 
 errno_t ext2_get_node(struct ext2_super* sb, uint32_t ino, struct vfs_node** out);
 void ext2_node_destroy(struct vfs_node* node);
