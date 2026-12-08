@@ -16,6 +16,7 @@
 static void* const FRESH = (void*)1;
 
 constexpr size_t FRESH_BATCH = 16;
+constexpr size_t ICACHE_BATCH = 32;
 
 // Converts an inode between disk and CPU byte order. This works in both directions.
 static void inode_swap(struct ext2_inode* dst, const struct ext2_inode* src) {
@@ -543,7 +544,114 @@ static errno_t info_get_pages(struct vmo* vmo, uint64_t index, struct page** pag
     return status;
 }
 
-// TODO: info_put_pages and orphan eviction.
+static errno_t flush_fresh(struct ext2_inode_info* info) {
+    struct ext2_super* sb = info->sb;
+    if (radix_empty(&info->fresh))
+        return 0;
+
+    struct page* zero;
+    errno_t status = page_alloc(0, &zero);
+    if (status)
+        return status;
+
+    struct bio_seg seg;
+    struct extent ext = {.sb = sb, .op = BIO_WRITE, .segs = &seg};
+    void* found[FRESH_BATCH];
+    uint64_t indices[FRESH_BATCH];
+    size_t count;
+    // Blocks that never got real data still need zeroing on disk.
+    while (!status && (count = radix_gang_lookup(&info->fresh, 0, countof(found), found, indices)) != 0) {
+        for (size_t i = 0; i < count && !status; i++) {
+            uint32_t block;
+            status = ext2_bmap(info, indices[i], false, &block);
+            if (!status && block) {
+                status = extent_add(&ext, block, page_addr(zero));
+                if (!status)
+                    status = extent_flush(&ext);
+            }
+            if (!status)
+                radix_remove(&info->fresh, indices[i]);
+        }
+    }
+    page_unhold(zero);
+    return status;
+}
+
+static errno_t sync_data(struct ext2_inode_info* info) {
+    // Writing back the page cache covers most fresh blocks anyway.
+    errno_t status = vmo_sync(&info->vmo, 0, UINT64_MAX);
+    if (status)
+        return status;
+
+    rwlock_write_lock(&info->lock);
+    status = flush_fresh(info);
+    rwlock_write_unlock(&info->lock);
+    return status;
+}
+
+static void refresh_vnode(struct ext2_inode_info* info) {
+    struct ext2_super* sb = info->sb;
+    mutex_lock(&sb->icache_lock);
+    struct vfs_node* node = info->vnode;
+    // The vnode might already be on its way out.
+    if (node && !refcount_inc_not_zero(&node->rc))
+        node = nullptr;
+    mutex_unlock(&sb->icache_lock);
+
+    if (node) {
+        ext2_update_vnode(node, info);
+        vfs_node_unref(node);
+    }
+}
+
+static errno_t info_put_pages(struct vmo* vmo, uint64_t index, struct page** pages, size_t count) {
+    struct ext2_inode_info* info = containerof(vmo, struct ext2_inode_info, vmo);
+    struct ext2_super* sb = info->sb;
+    const size_t pgsz = page_size();
+    const size_t per_page = pgsz / sb->block_size;
+
+    if (!sb->writable)
+        return EROFS;
+
+    struct extent ext = {.sb = sb, .op = BIO_WRITE};
+    ext.segs = mem_alloc(count * per_page * sizeof(struct bio_seg), ALLOC_NOZERO);
+    if (!ext.segs)
+        return ENOMEM;
+
+    rwlock_write_lock(&info->lock);
+    const uint64_t size = ext2_size(&info->raw);
+    const uint32_t old_blocks = info->raw.i_blocks;
+    errno_t status = 0;
+    for (size_t b = 0; b < count * per_page && !status; b++) {
+        const uint64_t lblk = index * per_page + b;
+        // Pages can reach past the end of the file, don't allocate blocks there.
+        if (lblk * sb->block_size >= size)
+            break;
+
+        uint32_t block;
+        status = ext2_bmap(info, lblk, true, &block);
+        if (status)
+            break;
+        // Real data is landing here, no zeroing needed anymore.
+        radix_remove(&info->fresh, lblk);
+        status = extent_add(&ext, block, page_addr(pages[b / per_page]) + (b % per_page) * sb->block_size);
+    }
+    if (!status)
+        status = extent_flush(&ext);
+
+    // The write allocated new blocks, the inode has to know about them.
+    if (info->raw.i_blocks != old_blocks) {
+        errno_t store = ext2_store(info);
+        if (!status)
+            status = store;
+        refresh_vnode(info);
+    }
+    rwlock_write_unlock(&info->lock);
+    mem_free(ext.segs, count * per_page * sizeof(struct bio_seg));
+    return status;
+}
+
+// TODO: Orphan eviction.
 
 static void info_destroy(struct vmo* vmo) {
     struct ext2_inode_info* info = containerof(vmo, struct ext2_inode_info, vmo);
@@ -556,6 +664,12 @@ static void info_destroy(struct vmo* vmo) {
     condvar_broadcast(&sb->icache_cv);
     mutex_unlock(&sb->icache_lock);
 
+    if (sb->writable) {
+        errno_t status = flush_fresh(info);
+        if (status)
+            log_warn("Unable to clear unwritten blocks of inode %u (%i)\n", info->ino, status);
+    }
+
     drop_fresh(info, 0);
     radix_destroy(&info->fresh);
     vfs_super_block_unref(&sb->base);
@@ -564,6 +678,7 @@ static void info_destroy(struct vmo* vmo) {
 
 static const struct vmo_pager_ops ext2_pager = {
     .get_pages = info_get_pages,
+    .put_pages = info_put_pages,
     .max_cluster = 16,
     .destroy = info_destroy,
 };
@@ -749,7 +864,61 @@ errno_t ext2_get_node(struct ext2_super* sb, uint32_t ino, struct vfs_node** out
     }
 }
 
-// TODO: ext2_new_node, ext2_sync_inodes, ext2_node_sync.
+// TODO: ext2_new_node.
+
+errno_t ext2_sync_inodes(struct ext2_super* sb) {
+    errno_t result = 0;
+    uint64_t next = 0;
+
+    while (true) {
+        void* found[ICACHE_BATCH];
+        uint64_t indices[ICACHE_BATCH];
+        struct ext2_inode_info* batch[ICACHE_BATCH];
+        size_t num = 0;
+
+        mutex_lock(&sb->icache_lock);
+        const size_t count = radix_gang_lookup(&sb->icache, next, countof(found), found, indices);
+        for (size_t i = 0; i < count; i++) {
+            struct ext2_inode_info* info = found[i];
+            // Syncing can sleep, do it outside the cache lock.
+            if (refcount_inc_not_zero(&info->vmo.rc))
+                batch[num++] = info;
+        }
+        mutex_unlock(&sb->icache_lock);
+        if (count == 0)
+            break;
+        next = indices[count - 1] + 1;
+
+        for (size_t i = 0; i < num; i++) {
+            struct ext2_inode_info* info = batch[i];
+            const errno_t status = sync_data(info);
+            if (status && !result)
+                result = status;
+            vmo_unref(&info->vmo);
+        }
+    }
+    return result;
+}
+
+errno_t ext2_node_sync(struct vfs_node* node) {
+    struct ext2_inode_info* info = ext2_info(node);
+    if (!info->sb->writable)
+        return EROFS;
+
+    rwlock_write_lock(&info->lock);
+    struct ext2_inode* raw = &info->raw;
+    mutex_lock(&node->lock);
+    // chmod and friends only changed the vnode, copy that back into the inode.
+    raw->i_mode = (raw->i_mode & __S_IFMT) | (node->mode & 07777);
+    ext2_set_owner(raw, node->uid, node->gid);
+    raw->i_atime = node->atime.tv_sec;
+    raw->i_mtime = node->mtime.tv_sec;
+    raw->i_ctime = node->ctime.tv_sec;
+    mutex_unlock(&node->lock);
+    errno_t status = ext2_store(info);
+    rwlock_write_unlock(&info->lock);
+    return status;
+}
 
 void ext2_node_destroy(struct vfs_node* node) {
     struct ext2_inode_info* info = ext2_info(node);
@@ -783,13 +952,152 @@ static errno_t ext2_regular_read(struct vfs_file* file, iovec_iter_t* buffer, ui
     return progress > 0 ? 0 : status;
 }
 
-// TODO: Regular file write, truncate and sync.
+static errno_t ext2_regular_write(struct vfs_file* file, iovec_iter_t* buffer, uint64_t offset, ssize_t* out_written) {
+    struct vfs_node* node = file->vnode;
+    struct ext2_inode_info* info = ext2_info(node);
+    struct ext2_super* sb = info->sb;
+
+    *out_written = 0;
+    if (!sb->writable)
+        return EROFS;
+    if (offset >= sb->max_file_size)
+        return EFBIG;
+
+    // Writes past the size limit get cut short and don't fail outright.
+    uint64_t end = offset + MIN(iovec_iter_len(buffer), sb->max_file_size - offset);
+    errno_t status = 0;
+
+    rwlock_write_lock(&info->lock);
+    const uint64_t old_size = ext2_size(&info->raw);
+    // Allocate all blocks up front, the page cache can't deal with running out of space later.
+    for (uint64_t lblk = offset / sb->block_size; lblk * sb->block_size < end; lblk++) {
+        uint32_t block;
+        status = ext2_bmap(info, lblk, true, &block);
+        if (status) {
+            end = MAX(lblk * sb->block_size, offset);
+            break;
+        }
+    }
+    if (end > offset && end > old_size)
+        ext2_set_size(info, end);
+    errno_t store = ext2_store(info);
+    ext2_update_vnode(node, info);
+    rwlock_write_unlock(&info->lock);
+
+    if (end == offset)
+        return status;
+    if (store)
+        return store;
+
+    // The copy can fault and sleep, it can't run under the inode lock.
+    size_t progress = 0;
+    status = vmo_write_iter(&info->vmo, offset, buffer, end - offset, &progress);
+
+    rwlock_write_lock(&info->lock);
+    // Shrink the file back if the copy came up short.
+    if (offset + progress < end && end > old_size && ext2_size(&info->raw) == end) {
+        const uint64_t size = MAX(old_size, offset + progress);
+        ext2_set_size(info, size);
+        errno_t trim = ext2_truncate_blocks(info, DIV_CEIL(size, sb->block_size));
+        if (trim)
+            log_warn("Unable to trim inode %u after a short write (%i)\n", info->ino, trim);
+    }
+    if (progress > 0)
+        ext2_touch(info, true);
+    store = ext2_store(info);
+    ext2_update_vnode(node, info);
+    rwlock_write_unlock(&info->lock);
+
+    *out_written = progress;
+    if (progress > 0)
+        return 0;
+    if (status)
+        return status;
+    return store ? store : EIO;
+}
+
+static errno_t zero_block_tail(struct ext2_inode_info* info, uint64_t size) {
+    struct ext2_super* sb = info->sb;
+    const size_t offset = size % sb->block_size;
+    if (offset == 0)
+        return 0;
+
+    const uint64_t lblk = size / sb->block_size;
+    uint32_t block;
+    errno_t status = ext2_bmap(info, lblk, false, &block);
+    // The rest of the last block has to be zero on disk before the file grows again.
+    if (status || !block || radix_lookup(&info->fresh, lblk))
+        return status;
+
+    struct page* page;
+    status = page_alloc(ALLOC_NOZERO, &page);
+    if (status)
+        return status;
+
+    struct extent ext = {.sb = sb, .op = BIO_READ, .segs = &(struct bio_seg){}};
+    status = extent_add(&ext, block, page_addr(page));
+    if (!status)
+        status = extent_flush(&ext);
+    if (!status) {
+        memset((uint8_t*)HHDM_PTR(page_addr(page)) + offset, 0, sb->block_size - offset);
+        ext.op = BIO_WRITE;
+        status = extent_add(&ext, block, page_addr(page));
+        if (!status)
+            status = extent_flush(&ext);
+    }
+    page_unhold(page);
+    return status;
+}
+
+static errno_t ext2_regular_truncate(struct vfs_node* node, uint64_t length) {
+    struct ext2_inode_info* info = ext2_info(node);
+    struct ext2_super* sb = info->sb;
+    if (!sb->writable)
+        return EROFS;
+    if (length > sb->max_file_size)
+        return EFBIG;
+
+    rwlock_write_lock(&info->lock);
+    const uint64_t old_size = ext2_size(&info->raw);
+    ext2_set_size(info, length);
+    if (length != old_size)
+        ext2_touch(info, true);
+    errno_t status = ext2_store(info);
+    ext2_update_vnode(node, info);
+    rwlock_write_unlock(&info->lock);
+    // Growing just changes the size and leaves a hole.
+    if (status || length >= old_size)
+        return status;
+
+    // Drop cached pages first, or writeback could bring freed blocks back to life.
+    vmo_truncate(&info->vmo, length);
+
+    rwlock_write_lock(&info->lock);
+    // Someone might have changed the size while the lock was dropped.
+    const uint64_t size = ext2_size(&info->raw);
+    status = ext2_truncate_blocks(info, DIV_CEIL(size, sb->block_size));
+    if (!status)
+        status = zero_block_tail(info, size);
+    errno_t store = ext2_store(info);
+    ext2_update_vnode(node, info);
+    rwlock_write_unlock(&info->lock);
+    return status ? status : store;
+}
 
 static errno_t ext2_regular_get_object(struct vfs_node* node, struct vmo** out) {
     struct vmo* obj = &ext2_info(node)->vmo;
     vmo_ref(obj);
     *out = obj;
     return 0;
+}
+
+static errno_t ext2_regular_sync(struct vfs_file* file, bool data_only) {
+    struct ext2_inode_info* info = ext2_info(file->vnode);
+    if (!info->sb->writable)
+        return 0;
+    errno_t status = sync_data(info);
+    errno_t flush = buf_sync(info->sb->dev);
+    return status ? status : flush;
 }
 
 static errno_t ext2_regular_mmap(
@@ -817,13 +1125,17 @@ static errno_t ext2_regular_mmap(
 
 static const struct vfs_file_ops ext2_regular_file_ops = {
     .read = ext2_regular_read,
+    .write = ext2_regular_write,
+    .sync = ext2_regular_sync,
     .mmap = ext2_regular_mmap,
 };
 
 const struct vfs_node_ops ext2_regular_ops = {
+    .sync = ext2_node_sync,
     .destroy = ext2_node_destroy,
     .file_ops = &ext2_regular_file_ops,
     .regular = {
+        .truncate = ext2_regular_truncate,
         .get_vmo = ext2_regular_get_object,
     },
 };
@@ -884,6 +1196,7 @@ static errno_t ext2_symlink_read_link(struct vfs_node* node, iovec_iter_t* iter,
 static const struct vfs_file_ops ext2_symlink_file_ops = {};
 
 const struct vfs_node_ops ext2_symlink_ops = {
+    .sync = ext2_node_sync,
     .destroy = ext2_node_destroy,
     .file_ops = &ext2_symlink_file_ops,
     .symlink = {
@@ -892,5 +1205,6 @@ const struct vfs_node_ops ext2_symlink_ops = {
 };
 
 const struct vfs_node_ops ext2_special_ops = {
+    .sync = ext2_node_sync,
     .destroy = ext2_node_destroy,
 };

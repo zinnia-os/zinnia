@@ -244,8 +244,13 @@ static errno_t ext2_super_sync(struct vfs_super_block* base) {
     if (!sb->writable)
         return 0;
 
-    // TODO: Write back inodes and file system metadata.
-    return ENOSYS;
+    // Keep writing the rest even if one step failed.
+    errno_t status = ext2_sync_inodes(sb);
+    errno_t meta = write_metadata(sb, false);
+    if (!status)
+        status = meta;
+    errno_t flush = buf_sync(sb->dev);
+    return status ? status : flush;
 }
 
 static errno_t ext2_super_statvfs(struct vfs_super_block* base, struct __statvfs* out) {
@@ -496,11 +501,17 @@ static errno_t ext2_mount(const struct vfs_filesystem* fs, enum mount_flags flag
         }
     }
 
-    // TODO: Mark the file system as mounted.
     if (!(flags & MNT_RDONLY)) {
-        // TODO: Implement writing.
-        status = EROFS;
-        goto out;
+        if (!(sb->state & EXT2_VALID_FS))
+            log_warn("Mounting a file system that was not cleanly unmounted, run fsck\n");
+        // Get the unclean state on disk right away, before anything else changes.
+        sb->writable = true;
+        sb->mnt_count++;
+        status = write_metadata(sb, false);
+        if (!status)
+            status = buf_sync(dev);
+        if (status)
+            goto out;
     }
 
     status = ext2_get_node(sb, EXT2_ROOT_INO, &root_node);

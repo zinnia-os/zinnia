@@ -227,6 +227,7 @@ static errno_t ext2_dir_get_dir_entries(
 static const struct vfs_file_ops ext2_dir_file_ops = {};
 
 const struct vfs_node_ops ext2_dir_ops = {
+    .sync = ext2_node_sync,
     .destroy = ext2_node_destroy,
     .file_ops = &ext2_dir_file_ops,
     .dir = {

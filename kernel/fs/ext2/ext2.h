@@ -252,6 +252,8 @@ errno_t ext2_bmap(struct ext2_inode_info* info, uint64_t lblk, bool alloc, uint3
 errno_t ext2_truncate_blocks(struct ext2_inode_info* info, uint64_t keep);
 
 errno_t ext2_get_node(struct ext2_super* sb, uint32_t ino, struct vfs_node** out);
+errno_t ext2_sync_inodes(struct ext2_super* sb);
+errno_t ext2_node_sync(struct vfs_node* node);
 void ext2_node_destroy(struct vfs_node* node);
 
 extern const struct vfs_node_ops ext2_dir_ops;
