@@ -651,7 +651,29 @@ static errno_t info_put_pages(struct vmo* vmo, uint64_t index, struct page** pag
     return status;
 }
 
-// TODO: Orphan eviction.
+static void evict_orphan(struct ext2_inode_info* info) {
+    struct ext2_super* sb = info->sb;
+    const bool dir = ext2_is_dir(&info->raw);
+
+    errno_t status = 0;
+    if (ext2_has_blocks(info))
+        status = ext2_truncate_blocks(info, 0);
+    if (status)
+        log_warn("Unable to free the blocks of inode %u (%i)\n", info->ino, status);
+    // TODO: Free extended attribute blocks.
+    if (info->raw.i_file_acl)
+        log_warn("Leaking extended attribute block %u of inode %u\n", info->raw.i_file_acl, info->ino);
+
+    info->raw.i_size = 0;
+    info->raw.i_size_high = 0;
+    // fsck uses the deletion time to tell freed inodes from orphans.
+    info->raw.i_dtime = ext2_now();
+    status = ext2_store(info);
+    if (!status)
+        status = ext2_free_inode(sb, info->ino, dir);
+    if (status)
+        log_warn("Unable to free inode %u (%i)\n", info->ino, status);
+}
 
 static void info_destroy(struct vmo* vmo) {
     struct ext2_inode_info* info = containerof(vmo, struct ext2_inode_info, vmo);
@@ -664,7 +686,10 @@ static void info_destroy(struct vmo* vmo) {
     condvar_broadcast(&sb->icache_cv);
     mutex_unlock(&sb->icache_lock);
 
-    if (sb->writable) {
+    // No links and no users left, the inode can go now.
+    if (info->raw.i_links_count == 0 && sb->writable) {
+        evict_orphan(info);
+    } else if (sb->writable) {
         errno_t status = flush_fresh(info);
         if (status)
             log_warn("Unable to clear unwritten blocks of inode %u (%i)\n", info->ino, status);
@@ -721,6 +746,18 @@ static dev_t decode_rdev(const struct ext2_inode* raw) {
 
     const uint32_t new = raw->i_block[1];
     return dev_make((new & 0xFFF00) >> 8, (new & 0xFF) | ((new >> 12) & 0xFFF00));
+}
+
+void ext2_encode_rdev(struct ext2_inode* raw, dev_t rdev) {
+    const uint32_t major = dev_major(rdev);
+    const uint32_t minor = dev_minor(rdev);
+    // Small numbers use the old 8:8 format.
+    if (major < 256 && minor < 256) {
+        raw->i_block[0] = (major << 8) | minor;
+    } else {
+        raw->i_block[0] = 0;
+        raw->i_block[1] = (minor & 0xFF) | (major << 8) | ((minor & ~0xFFU) << 12);
+    }
 }
 
 static errno_t node_kind(mode_t mode, enum vfs_node_type* type, const struct vfs_node_ops** ops) {
@@ -864,7 +901,34 @@ errno_t ext2_get_node(struct ext2_super* sb, uint32_t ino, struct vfs_node** out
     }
 }
 
-// TODO: ext2_new_node.
+errno_t ext2_new_node(
+    struct ext2_super* sb,
+    uint32_t ino,
+    const struct ext2_inode* raw,
+    struct ext2_inode_info** out_info,
+    struct vfs_node** out_node
+) {
+    struct ext2_inode_info* info;
+    errno_t status = new_info(sb, ino, raw, &info);
+    if (status)
+        return status;
+
+    mutex_lock(&sb->icache_lock);
+    // The last user of this inode number might still be tearing down its cache entry.
+    while (radix_lookup(&sb->icache, ino))
+        condvar_wait(&sb->icache_cv, &sb->icache_lock);
+    status = radix_insert(&sb->icache, ino, info);
+    mutex_unlock(&sb->icache_lock);
+    if (status) {
+        discard_info(info);
+        return status;
+    }
+
+    status = attach_vnode(info, out_node);
+    if (!status)
+        *out_info = info;
+    return status;
+}
 
 errno_t ext2_sync_inodes(struct ext2_super* sb) {
     errno_t result = 0;

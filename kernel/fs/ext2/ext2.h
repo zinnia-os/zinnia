@@ -249,9 +249,18 @@ void ext2_update_vnode(struct vfs_node* node, struct ext2_inode_info* info);
 bool ext2_has_blocks(struct ext2_inode_info* info);
 
 errno_t ext2_bmap(struct ext2_inode_info* info, uint64_t lblk, bool alloc, uint32_t* out);
+// Stores the device number `rdev` of a special file in its block pointers.
+void ext2_encode_rdev(struct ext2_inode* raw, dev_t rdev);
 errno_t ext2_truncate_blocks(struct ext2_inode_info* info, uint64_t keep);
 
 errno_t ext2_get_node(struct ext2_super* sb, uint32_t ino, struct vfs_node** out);
+errno_t ext2_new_node(
+    struct ext2_super* sb,
+    uint32_t ino,
+    const struct ext2_inode* raw,
+    struct ext2_inode_info** out_info,
+    struct vfs_node** out_node
+);
 errno_t ext2_sync_inodes(struct ext2_super* sb);
 errno_t ext2_node_sync(struct vfs_node* node);
 void ext2_node_destroy(struct vfs_node* node);
