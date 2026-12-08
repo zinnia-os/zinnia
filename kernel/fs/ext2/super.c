@@ -5,7 +5,6 @@
 #include <core/clock.h>
 #include <core/endian.h>
 #include <core/module.h>
-#include <core/percpu.h>
 #include <core/print.h>
 #include <fs/ext2/ext2.h>
 #include <fs/sysfs.h>
@@ -301,12 +300,10 @@ static errno_t ext2_mount(const struct vfs_filesystem* fs, enum mount_flags flag
         return EINVAL;
 
     // Open the block device at path `arg`.
-    struct process* proc = percpu_get()->sched.current->process;
+    struct process* proc = process_current();
 
-    mutex_lock(&proc->lock);
-    struct vfs_path root = vfs_path_clone(proc->root);
-    struct vfs_path cwd = vfs_path_clone(proc->cwd);
-    mutex_unlock(&proc->lock);
+    struct vfs_path root, cwd;
+    process_root_cwd(proc, &root, &cwd);
 
     struct vfs_path target;
     errno_t status =
