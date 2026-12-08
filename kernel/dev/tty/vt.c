@@ -286,6 +286,22 @@ static void switch_to_locked(struct vt_term* to) {
         reset_term_locked(to);
 }
 
+static void request_switch_locked(struct vt_term* to) {
+    struct vt_term* from = vt.fg;
+    if (to == from)
+        return;
+
+    if (from->mode.mode != VT_PROCESS) {
+        switch_to_locked(to);
+        return;
+    }
+
+    const bool signaled = vt.pending != nullptr;
+    vt.pending = to;
+    if (!signaled && !notify_owner(from, from->mode.relsig))
+        reset_term_locked(from);
+}
+
 errno_t vt_activate(size_t index) {
     if (!atomic_load(&vt.ready, ATOMIC_ACQUIRE))
         return ENXIO;
@@ -294,20 +310,7 @@ errno_t vt_activate(size_t index) {
         return EINVAL;
 
     mutex_lock(&vt.switch_lock);
-
-    // Request the switch.
-    struct vt_term* from = vt.fg;
-    if (to != from) {
-        if (from->mode.mode != VT_PROCESS) {
-            switch_to_locked(to);
-        } else {
-            const bool signaled = vt.pending != nullptr;
-            vt.pending = to;
-            if (!signaled && !notify_owner(from, from->mode.relsig))
-                reset_term_locked(from);
-        }
-    }
-
+    request_switch_locked(to);
     mutex_unlock(&vt.switch_lock);
     return 0;
 }
@@ -317,6 +320,7 @@ static struct vt_term* xlate_foreground() {
         return nullptr;
 
     spin_lock(&vt.lock);
+    // Programs in raw keyboard mode read the keyboard themselves and don't want our hotkeys.
     struct vt_term* t = vt.fg->kb_mode == K_XLATE ? vt.fg : nullptr;
     spin_unlock(&vt.lock);
     return t;
@@ -357,6 +361,155 @@ static void vt_tty_close(struct tty* tty, struct vfs_file* file) {
     mutex_unlock(&vt.switch_lock);
 }
 
+static errno_t check_control(struct vt_term* t) {
+    struct process* proc = process_current();
+    process_session_lock();
+    const bool ctty = proc->ctty == &t->tty;
+    process_session_unlock();
+    return ctty || ident_is_root(&proc->identity, false) ? 0 : EPERM;
+}
+
+static int open_query() {
+    mutex_lock(&vt.switch_lock);
+    int found = -1;
+    for (size_t i = 0; i < VT_COUNT; i++) {
+        if (!vt.terms[i].opens) {
+            found = vt.terms[i].index;
+            break;
+        }
+    }
+    mutex_unlock(&vt.switch_lock);
+    return found;
+}
+
+static int active_index() {
+    mutex_lock(&vt.switch_lock);
+    const int index = vt.fg->index;
+    mutex_unlock(&vt.switch_lock);
+    return index;
+}
+
+static errno_t get_state(uintptr_t arg) {
+    mutex_lock(&vt.switch_lock);
+    struct vt_stat state = {.v_active = vt.fg->index};
+    for (size_t i = 0; i < VT_COUNT; i++) {
+        if (vt.terms[i].opens)
+            state.v_state |= 1U << vt.terms[i].index;
+    }
+    mutex_unlock(&vt.switch_lock);
+    return usercopy_write((__user void*)arg, &state, sizeof(state)) ? 0 : EFAULT;
+}
+
+static errno_t get_vt_mode(struct vt_term* t, uintptr_t arg) {
+    mutex_lock(&vt.switch_lock);
+    const struct vt_mode mode = t->mode;
+    mutex_unlock(&vt.switch_lock);
+    return usercopy_write((__user void*)arg, &mode, sizeof(mode)) ? 0 : EFAULT;
+}
+
+static errno_t set_vt_mode(struct vt_term* t, uintptr_t arg) {
+    struct vt_mode mode;
+    if (!usercopy_read(&mode, (const __user void*)arg, sizeof(mode)))
+        return EFAULT;
+    if (mode.mode == VT_PROCESS) {
+        if (!sig_valid(mode.relsig) || !sig_valid(mode.acqsig))
+            return EINVAL;
+    } else if (mode.mode != VT_AUTO) {
+        return EINVAL;
+    }
+
+    const pid_t owner = mode.mode == VT_PROCESS ? process_current()->pid : 0;
+    mutex_lock(&vt.switch_lock);
+    t->mode = mode;
+    t->owner = owner;
+    if (mode.mode == VT_AUTO && t == vt.fg && vt.pending)
+        switch_to_locked(vt.pending);
+    mutex_unlock(&vt.switch_lock);
+    return 0;
+}
+
+static errno_t release_display(struct vt_term* t, uintptr_t arg) {
+    errno_t status = 0;
+    mutex_lock(&vt.switch_lock);
+    if (t->mode.mode != VT_PROCESS)
+        status = EINVAL;
+    else if (arg == VT_ACKACQ)
+        status = 0;
+    else if (t != vt.fg || !vt.pending)
+        status = EINVAL;
+    else if (arg == VT_TRUE)
+        switch_to_locked(vt.pending);
+    else if (arg == VT_FALSE)
+        vt.pending = nullptr;
+    else
+        status = EINVAL;
+    mutex_unlock(&vt.switch_lock);
+    return status;
+}
+
+static errno_t wait_active(struct vt_term* target) {
+    struct poll_table table;
+    poll_table_init(&table);
+    poll_wait(&table, &vt.active_event);
+
+    errno_t status = 0;
+    mutex_lock(&vt.switch_lock);
+    while (vt.fg != target) {
+        if (poll_table_sleep(&table, &vt.switch_lock, nullptr) == EINTR) {
+            status = ERESTART;
+            break;
+        }
+    }
+    mutex_unlock(&vt.switch_lock);
+    poll_table_fini(&table);
+    return status;
+}
+
+static errno_t set_kd(struct vt_term* t, uintptr_t arg) {
+    if (arg != KD_TEXT && arg != KD_GRAPHICS)
+        return EINVAL;
+    mutex_lock(&vt.switch_lock);
+    set_kd_mode(t, arg);
+    mutex_unlock(&vt.switch_lock);
+    return 0;
+}
+
+static errno_t set_kb(struct vt_term* t, uintptr_t arg) {
+    if (arg != K_RAW && arg != K_XLATE && arg != K_CODE && arg != K_OFF)
+        return EINVAL;
+    spin_lock(&vt.lock);
+    t->kb_mode = arg;
+    spin_unlock(&vt.lock);
+    return 0;
+}
+
+static int get_kd_mode(struct vt_term* t) {
+    spin_lock(&vt.lock);
+    const int mode = t->kd_mode;
+    spin_unlock(&vt.lock);
+    return mode;
+}
+
+static int get_kb_mode(struct vt_term* t) {
+    spin_lock(&vt.lock);
+    const int mode = t->kb_mode;
+    spin_unlock(&vt.lock);
+    return mode;
+}
+
+static bool needs_control(uint32_t request) {
+    switch (request) {
+    case VT_SETMODE:
+    case VT_RELDISP:
+    case VT_ACTIVATE:
+    case KDSETMODE:
+    case KDSKBMODE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static errno_t vt_tty_ioctl(
     struct tty* tty,
     struct vfs_file* file,
@@ -365,166 +518,41 @@ static errno_t vt_tty_ioctl(
     uintptr_t* out_result
 ) {
     struct vt_term* t = term_of(tty);
+    if (needs_control(request)) {
+        errno_t status = check_control(t);
+        if (status)
+            return status;
+    }
 
-    // Switches and mode changes need the terminal to be ours, or root.
     switch ((uint32_t)request) {
+    case VT_OPENQRY:
+        return tty_write_int(arg, open_query());
+    case VT_GETMODE:
+        return get_vt_mode(t, arg);
     case VT_SETMODE:
+        return set_vt_mode(t, arg);
     case VT_RELDISP:
-    case VT_ACTIVATE:
-    case KDSETMODE:
-    case KDSKBMODE: {
-        struct process* proc = process_current();
-        process_session_lock();
-        const bool ctty = proc->ctty == &t->tty;
-        process_session_unlock();
-        if (!ctty && !ident_is_root(&proc->identity, false))
-            return EPERM;
-        break;
-    }
-    default:
-        break;
-    }
-
-    switch ((uint32_t)request) {
-    case VT_OPENQRY: {
-        // Find a free terminal.
-        mutex_lock(&vt.switch_lock);
-        int found = -1;
-        for (size_t i = 0; i < VT_COUNT; i++) {
-            if (!vt.terms[i].opens) {
-                found = vt.terms[i].index;
-                break;
-            }
-        }
-        mutex_unlock(&vt.switch_lock);
-
-        return tty_write_int(arg, found);
-    }
-    case VT_GETMODE: {
-        mutex_lock(&vt.switch_lock);
-        const struct vt_mode mode = t->mode;
-        mutex_unlock(&vt.switch_lock);
-
-        return usercopy_write((__user void*)arg, &mode, sizeof(mode)) ? 0 : EFAULT;
-    }
-    case VT_SETMODE: {
-        struct vt_mode mode;
-        if (!usercopy_read(&mode, (const __user void*)arg, sizeof(mode)))
-            return EFAULT;
-        if (mode.mode == VT_PROCESS) {
-            if (!sig_valid(mode.relsig) || !sig_valid(mode.acqsig))
-                return EINVAL;
-        } else if (mode.mode != VT_AUTO) {
-            return EINVAL;
-        }
-
-        const pid_t owner = mode.mode == VT_PROCESS ? process_current()->pid : 0;
-        mutex_lock(&vt.switch_lock);
-        t->mode = mode;
-        t->owner = owner;
-        if (mode.mode == VT_AUTO && t == vt.fg && vt.pending)
-            switch_to_locked(vt.pending);
-        mutex_unlock(&vt.switch_lock);
-
-        return 0;
-    }
-    case VT_RELDISP: {
-        // Answer a release request.
-        errno_t status = 0;
-        mutex_lock(&vt.switch_lock);
-        if (t->mode.mode != VT_PROCESS)
-            status = EINVAL;
-        else if (arg == VT_ACKACQ)
-            status = 0;
-        else if (t != vt.fg || !vt.pending)
-            status = EINVAL;
-        else if (arg == VT_TRUE)
-            switch_to_locked(vt.pending);
-        else if (arg == VT_FALSE)
-            vt.pending = nullptr;
-        else
-            status = EINVAL;
-        mutex_unlock(&vt.switch_lock);
-
-        return status;
-    }
+        return release_display(t, arg);
     case VT_ACTIVATE:
         return vt_activate(arg);
     case VT_WAITACTIVE: {
         struct vt_term* target = arg ? term_at(arg) : t;
-        if (!target)
-            return EINVAL;
-
-        // Wait until the target is active.
-        struct poll_table table;
-        poll_table_init(&table);
-        poll_wait(&table, &vt.active_event);
-
-        errno_t status = 0;
-        mutex_lock(&vt.switch_lock);
-        while (vt.fg != target) {
-            if (poll_table_sleep(&table, &vt.switch_lock, nullptr) == EINTR) {
-                status = ERESTART;
-                break;
-            }
-        }
-        mutex_unlock(&vt.switch_lock);
-
-        poll_table_fini(&table);
-        return status;
+        return target ? wait_active(target) : EINVAL;
     }
-    case VT_GETACTIVE: {
-        mutex_lock(&vt.switch_lock);
-        const int index = vt.fg->index;
-        mutex_unlock(&vt.switch_lock);
-
-        return tty_write_int(arg, index);
-    }
+    case VT_GETACTIVE:
+        return tty_write_int(arg, active_index());
     case VT_GETINDEX:
         return tty_write_int(arg, t->index);
-    case VT_GETSTATE: {
-        mutex_lock(&vt.switch_lock);
-        struct vt_stat state = {.v_active = vt.fg->index};
-        for (size_t i = 0; i < VT_COUNT; i++) {
-            if (vt.terms[i].opens)
-                state.v_state |= 1U << vt.terms[i].index;
-        }
-        mutex_unlock(&vt.switch_lock);
-
-        return usercopy_write((__user void*)arg, &state, sizeof(state)) ? 0 : EFAULT;
-    }
-    case KDGETMODE: {
-        spin_lock(&vt.lock);
-        const int mode = t->kd_mode;
-        spin_unlock(&vt.lock);
-
-        return tty_write_int(arg, mode);
-    }
+    case VT_GETSTATE:
+        return get_state(arg);
+    case KDGETMODE:
+        return tty_write_int(arg, get_kd_mode(t));
     case KDSETMODE:
-        if (arg != KD_TEXT && arg != KD_GRAPHICS)
-            return EINVAL;
-
-        mutex_lock(&vt.switch_lock);
-        set_kd_mode(t, arg);
-        mutex_unlock(&vt.switch_lock);
-
-        return 0;
-    case KDGKBMODE: {
-        spin_lock(&vt.lock);
-        const int mode = t->kb_mode;
-        spin_unlock(&vt.lock);
-
-        return tty_write_int(arg, mode);
-    }
+        return set_kd(t, arg);
+    case KDGKBMODE:
+        return tty_write_int(arg, get_kb_mode(t));
     case KDSKBMODE:
-        if (arg != K_RAW && arg != K_XLATE && arg != K_CODE && arg != K_OFF)
-            return EINVAL;
-
-        spin_lock(&vt.lock);
-        t->kb_mode = arg;
-        spin_unlock(&vt.lock);
-
-        return 0;
+        return set_kb(t, arg);
     default:
         return ENOTTY;
     }
