@@ -23,6 +23,7 @@ struct dir_iter {
     struct buf* buf;     // Held while inside a block.
     size_t next;         // Offset of the next entry.
     size_t offset;       // Offset of the last returned entry.
+    size_t prev;         // Offset of the entry before it, or `SIZE_MAX`.
 };
 
 static void dir_iter_finish(struct dir_iter* it) {
@@ -61,6 +62,7 @@ static errno_t dir_next(struct dir_iter* it, struct ext2_dir_entry** out) {
                 return status;
 
             it->next = 0;
+            it->prev = SIZE_MAX;
         }
 
         if (it->next >= sb->block_size) {
@@ -78,6 +80,8 @@ static errno_t dir_next(struct dir_iter* it, struct ext2_dir_entry** out) {
             return EUCLEAN;
         }
 
+        if (it->next != 0)
+            it->prev = it->offset;
         it->offset = it->next;
         it->next += rec_len;
 
@@ -130,6 +134,28 @@ static errno_t dir_lookup_ino(struct ext2_inode_info* dir, const char* name, siz
     *out = le32_to_cpu(dir_iter_entry(&it, it.offset)->inode);
     dir_iter_finish(&it);
     return 0;
+}
+
+static errno_t dir_is_empty(struct ext2_inode_info* dir, bool* out) {
+    struct dir_iter it;
+    dir_iter_init(&it, dir);
+    while (true) {
+        struct ext2_dir_entry* entry;
+        errno_t status = dir_next(&it, &entry);
+        if (status) {
+            dir_iter_finish(&it);
+            return status;
+        }
+        if (!entry) {
+            *out = true;
+            return 0;
+        }
+        if (entry->inode != 0 && !entry_is_dot(entry)) {
+            dir_iter_finish(&it);
+            *out = false;
+            return 0;
+        }
+    }
 }
 
 static uint8_t file_type_of(struct ext2_super* sb, mode_t mode) {
@@ -248,6 +274,33 @@ static errno_t add_entry(struct ext2_inode_info* dir, const char* name, size_t n
         buf_drop(buf);
         ext2_set_size(dir, (lblk + 1) * sb->block_size);
     }
+
+    dir_modified(dir);
+    return ext2_store(dir);
+}
+
+static errno_t remove_entry(struct ext2_inode_info* dir, const char* name, size_t name_len, uint32_t expected) {
+    struct dir_iter it;
+    errno_t status = dir_find(dir, name, name_len, &it);
+    if (status)
+        return status;
+
+    struct ext2_dir_entry* entry = dir_iter_entry(&it, it.offset);
+    if (expected && le32_to_cpu(entry->inode) != expected) {
+        dir_iter_finish(&it);
+        return ENOENT;
+    }
+
+    // The previous entry swallows the removed one's record.
+    // The first entry in a block has nothing before it and just gets marked unused.
+    if (it.prev != SIZE_MAX) {
+        struct ext2_dir_entry* prev = dir_iter_entry(&it, it.prev);
+        prev->rec_len = cpu_to_le16(le16_to_cpu(prev->rec_len) + le16_to_cpu(entry->rec_len));
+    } else {
+        entry->inode = 0;
+    }
+    buf_mark_dirty(it.buf);
+    dir_iter_finish(&it);
 
     dir_modified(dir);
     return ext2_store(dir);
@@ -644,7 +697,75 @@ static errno_t ext2_dir_link(
     return status;
 }
 
-// TODO: unlink, rmdir, rename.
+static errno_t drop_link(struct ext2_inode_info* info, struct vfs_node* node, bool dir) {
+    // A removed directory loses its entry in the parent and its own `.` at once.
+    if (dir)
+        info->raw.i_links_count = 0;
+    else if (info->raw.i_links_count > 0)
+        info->raw.i_links_count--;
+    ext2_touch(info, false);
+    errno_t status = ext2_store(info);
+    ext2_update_vnode(node, info);
+    return status;
+}
+
+static errno_t remove_child(struct vfs_node* node, struct vfs_path* path, bool want_dir) {
+    struct ext2_inode_info* dir = ext2_info(node);
+    struct ext2_super* sb = dir->sb;
+    struct vfs_entry* entry = path->entry;
+    if (!sb->writable)
+        return EROFS;
+
+    struct vfs_node* victim = vfs_entry_get_inode(entry);
+    struct ext2_inode_info* info = checked_info(sb, victim);
+    if (!info) {
+        if (victim)
+            vfs_node_unref(victim);
+        return ENOENT;
+    }
+
+    rwlock_write_lock(&dir->lock);
+    rwlock_write_lock(&info->lock);
+    const bool is_dir = ext2_is_dir(&info->raw);
+    errno_t status = 0;
+    if (is_dir != want_dir)
+        status = want_dir ? ENOTDIR : EISDIR;
+    if (!status && is_dir) {
+        bool empty;
+        status = dir_is_empty(info, &empty);
+        if (!status && !empty)
+            status = ENOTEMPTY;
+    }
+    if (!status)
+        status = remove_entry(dir, entry->name, entry->name_len, info->ino);
+    if (!status) {
+        status = drop_link(info, victim, is_dir);
+        // The removed directory's `..` was a link to the parent too.
+        if (is_dir && dir->raw.i_links_count > 0)
+            dir->raw.i_links_count--;
+        errno_t store = ext2_store(dir);
+        if (!status)
+            status = store;
+        ext2_update_vnode(node, dir);
+    }
+    rwlock_write_unlock(&info->lock);
+    rwlock_write_unlock(&dir->lock);
+
+    if (!status)
+        vfs_entry_set_negative(entry);
+    vfs_node_unref(victim);
+    return status;
+}
+
+static errno_t ext2_dir_unlink(struct vfs_node* node, struct vfs_path* path, const struct ident* identity) {
+    return remove_child(node, path, false);
+}
+
+static errno_t ext2_dir_rmdir(struct vfs_node* node, struct vfs_path* path, const struct ident* identity) {
+    return remove_child(node, path, true);
+}
+
+// TODO: rename.
 
 static const struct vfs_file_ops ext2_dir_file_ops = {};
 
@@ -658,6 +779,8 @@ const struct vfs_node_ops ext2_dir_ops = {
         .mkdir = ext2_dir_mkdir,
         .symlink = ext2_dir_symlink,
         .link = ext2_dir_link,
+        .unlink = ext2_dir_unlink,
+        .rmdir = ext2_dir_rmdir,
         .mknod = ext2_dir_mknod,
         .get_dir_entries = ext2_dir_get_dir_entries,
     },
