@@ -139,6 +139,8 @@ static void rq_insert(struct scheduler* sched, struct task* task) {
     uint8_t prio = atomic_load(&task->priority, ATOMIC_RELAXED);
     tailq_insert_tail(&sched->run_queue[prio], task, next);
     sched->ready_mask |= (uint64_t)1 << prio;
+
+    atomic_store(&sched->nr_ready, atomic_load(&sched->nr_ready, ATOMIC_RELAXED) + 1, ATOMIC_RELAXED);
 }
 
 static void rq_remove(struct scheduler* sched, struct task* task) {
@@ -146,6 +148,19 @@ static void rq_remove(struct scheduler* sched, struct task* task) {
     tailq_remove(&sched->run_queue[prio], task, next);
     if (tailq_empty(&sched->run_queue[prio]))
         sched->ready_mask &= ~((uint64_t)1 << prio);
+
+    atomic_store(&sched->nr_ready, atomic_load(&sched->nr_ready, ATOMIC_RELAXED) - 1, ATOMIC_RELAXED);
+}
+
+uint32_t sched_nr_running() {
+    uint32_t total = 0;
+    for (struct scheduler* s = atomic_load(&all_cpus, ATOMIC_ACQUIRE); s; s = s->next_cpu) {
+        total += atomic_load(&s->nr_ready, ATOMIC_RELAXED);
+        // The running task isn't on the run queue and has to be counted separately.
+        if (atomic_load(&s->current_priority, ATOMIC_RELAXED) >= 0)
+            total++;
+    }
+    return total;
 }
 
 // Returns -1 if no task is ready.

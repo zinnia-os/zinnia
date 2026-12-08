@@ -4,6 +4,7 @@ kernel_sources += files(
     'ptimer.c',
     'sched.c',
     'signal.c',
+    'sysfs.c',
 )
 
 if kconfig.get('CONFIG_SCHED_DUMB', 'n') == 'y'

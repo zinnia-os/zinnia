@@ -60,6 +60,7 @@ extern _Atomic(uint64_t) sched_time_slice_ns;
 extern _Atomic(uint64_t) sched_boost_interval_ns;
 
 struct process;
+struct sys_node;
 struct turnstile;
 
 constexpr size_t TASK_NAME_MAX = 128;
@@ -101,6 +102,8 @@ struct task {
 
     _Atomic(uint64_t) utime_ns;
     _Atomic(uint64_t) stime_ns;
+
+    struct sys_node* sys;
     bool irq_task;
 
     tailq_link(struct task) next;
@@ -131,6 +134,7 @@ struct scheduler {
     uint64_t slice_start;
     uint64_t boost_epoch;
 
+    _Atomic(uint32_t) nr_ready;
     struct sched_acct acct;
 };
 
@@ -141,11 +145,13 @@ void task_destroy(struct task* task);
 void task_reap(struct task* task);
 void task_lock(struct task* task);
 void task_unlock(struct task* task);
+void task_sys_publish(struct process* proc, struct sys_node* dir);
 [[noreturn]]
 void task_entry(task_fn_t entry, uintptr_t arg0, struct task* prev);
 
 void sched_init(struct scheduler* sched);
 void sched_acct_enter(bool from_user);
+uint32_t sched_nr_running();
 void sched_reschedule(struct scheduler* sched);
 void sched_yield(struct scheduler* sched);
 void sched_add_task(struct scheduler* sched, struct task* task);

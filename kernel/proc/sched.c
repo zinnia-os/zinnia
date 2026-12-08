@@ -5,18 +5,24 @@
 #include <core/errno.h>
 #include <core/irq.h>
 #include <core/percpu.h>
+#include <core/print.h>
 #include <core/tailq.h>
 #include <core/tunable.h>
+#include <core/utils.h>
+#include <fs/sysfs.h>
 #include <mem/alloc.h>
 #include <mem/stack.h>
 #include <mem/vma.h>
 #include <proc/private.h>
 #include <proc/process.h>
 #include <proc/sched.h>
+#include <sync/mutex.h>
 #include <sync/park.h>
 #include <sync/spin.h>
 #include <sync/turnstile.h>
 #include <bits/preempt.h>
+#include <stdcountof.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -101,6 +107,71 @@ _Atomic(uint64_t) sched_boost_interval_ns = SCHED_DEFAULT_BOOST_INTERVAL_NS;
 TUNABLE("sched_time_slice_ns", &sched_time_slice_ns, 100'000, 1'000'000'000, nullptr);
 TUNABLE("sched_boost_interval_ns", &sched_boost_interval_ns, 1'000'000, 60'000'000'000, nullptr);
 
+static mutex_t task_sys_lock;
+
+static errno_t task_tid_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    return sys_put_u64(buf, ((struct task*)sys_node_priv(attr))->id);
+}
+
+static errno_t task_name_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    struct task* task = sys_node_priv(attr);
+    // The name buffer isn't necessarily NUL-terminated when it's full.
+    *out_len = MIN(*out_len, sizeof(task->name));
+    return sys_put_string(buf, out_len, task->name);
+}
+
+static errno_t task_state_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    static const char* const names[] = {
+        [TASK_STATE_RUNNING] = "running",
+        [TASK_STATE_READY] = "ready",
+        [TASK_STATE_BLOCKED] = "blocked",
+        [TASK_STATE_DEAD] = "dead",
+    };
+    struct task* task = sys_node_priv(attr);
+    // Idle tasks show up as idle instead of their actual state.
+    const bool idle = task->last_rq && task->last_rq->idle_task == task;
+    return sys_put_string(buf, out_len, idle ? "idle" : names[task->state]);
+}
+
+static errno_t task_priority_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    return sys_put_u8(buf, atomic_load(&((struct task*)sys_node_priv(attr))->priority, ATOMIC_RELAXED));
+}
+
+// The arg is the offset of the time counter inside the task.
+static errno_t task_time_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    const uint8_t* task = sys_node_priv(attr);
+    return sys_put_u64(buf, atomic_load((const _Atomic(uint64_t)*)(task + sys_node_arg(attr)), ATOMIC_RELAXED));
+}
+
+static const struct sys_attr task_attrs[] = {
+    SYS_ATTR("tid", uint64_t, 0444, task_tid_get),
+    SYS_ATTR_STRING("name", TASK_NAME_MAX, 0444, task_name_get),
+    SYS_ATTR_STRING("state", 16, 0444, task_state_get),
+    SYS_ATTR("priority", uint8_t, 0444, task_priority_get),
+    SYS_ATTR("utime", uint64_t, 0444, task_time_get, offsetof(struct task, utime_ns)),
+    SYS_ATTR("stime", uint64_t, 0444, task_time_get, offsetof(struct task, stime_ns)),
+};
+
+static void task_sys_release(void* priv) {
+    task_release(priv);
+}
+
+static errno_t task_sys_create(struct task* task, struct sys_node* dir) {
+    char name[24];
+    ksnprintf(name, sizeof(name), "%zu", task->id);
+    errno_t status = sys_dir_create(dir, name, 0555, task, &task->sys);
+    if (status) {
+        log_warn("sched: Unable to create task node %zu (%i)\n", task->id, status);
+        return status;
+    }
+
+    sys_node_set_release(task->sys, task_sys_release);
+    status = sys_attrs_create(task->sys, task_attrs, countof(task_attrs), task);
+    if (status)
+        log_warn("sched: Unable to fill task node %zu (%i)\n", task->id, status);
+    return 0;
+}
+
 constexpr size_t KERNEL_STACK_SIZE = 16 * 1024;
 
 errno_t task_create(const char* name, struct process* proc, task_fn_t entry, uintptr_t arg0, struct task** out) {
@@ -138,11 +209,51 @@ errno_t task_create(const char* name, struct process* proc, task_fn_t entry, uin
     }
 
     task_init_common(new_task, name, proc);
+
+    // task_sys_publish picks up the task later if the process has no directory yet.
+    mutex_lock(&task_sys_lock);
+    if (proc->tasks_sys)
+        task_sys_create(new_task, proc->tasks_sys);
+    mutex_unlock(&task_sys_lock);
+
     *out = new_task;
     return 0;
 }
 
+static struct task* next_unpublished(struct process* proc) {
+    spin_lock(&proc->tasks_lock);
+    struct task* task = tailq_first(&proc->tasks);
+    // Skip tasks that already have a node, are dying, or aren't fully set up yet.
+    while (task && (task->sys || task->state == TASK_STATE_DEAD || !task->kernel_stack.base))
+        task = tailq_next(task, process_link);
+    spin_unlock(&proc->tasks_lock);
+    return task;
+}
+
+void task_sys_publish(struct process* proc, struct sys_node* dir) {
+    mutex_lock(&task_sys_lock);
+    struct sys_node* old = proc->tasks_sys;
+    proc->tasks_sys = dir;
+
+    // We can't allocate sysfs nodes under `tasks_lock` and take one task at a time.
+    while (dir) {
+        struct task* task = next_unpublished(proc);
+        if (!task || task_sys_create(task, dir))
+            break;
+    }
+    mutex_unlock(&task_sys_lock);
+
+    // Passing a null directory is how a dying process detaches its tasks.
+    if (old)
+        sys_node_unref(old);
+}
+
 void task_destroy(struct task* task) {
+    mutex_lock(&task_sys_lock);
+    struct sys_node* node = task->sys;
+    task->sys = nullptr;
+    mutex_unlock(&task_sys_lock);
+
     assert(tailq_empty(&task->pi_lenders), "Task %zu exited while owning contended locks", task->id);
     turnstile_free(task->turnstile);
     arch_task_fini(&task->context);
@@ -151,7 +262,11 @@ void task_destroy(struct task* task) {
     if (task->space != &kernel_vma)
         vma_unref(task->space);
     process_unref(task->process);
-    task_release(task);
+    // A published task stays alive until the last reader of its sysfs node is done.
+    if (node)
+        sys_node_remove(node);
+    else
+        task_release(task);
 }
 
 static struct spinlock task_reap_lock;
@@ -225,3 +340,77 @@ void sched_preempt_enable() {
         sched->current)
         sched_reschedule(sched);
 }
+
+constexpr uint64_t LOAD_SHIFT = 11;
+constexpr uint64_t LOAD_FIXED_1 = 1 << LOAD_SHIFT;
+constexpr uint64_t LOAD_INTERVAL_NS = 5'000'000'000;
+
+// These are exp(-5s / 1min), exp(-5s / 5min) and exp(-5s / 15min) in fixed point.
+static const uint64_t load_exp[3] = {1884, 2014, 2037};
+static _Atomic(uint64_t) load_avg[3];
+static struct timer load_timer;
+
+static void load_tick(struct timer* timer) {
+    const uint64_t active = (uint64_t)sched_nr_running() * LOAD_FIXED_1;
+    for (size_t i = 0; i < countof(load_avg); i++) {
+        const uint64_t old = atomic_load(&load_avg[i], ATOMIC_RELAXED);
+        // Adding half a unit rounds instead of always truncating down.
+        const uint64_t next =
+            (old * load_exp[i] + active * (LOAD_FIXED_1 - load_exp[i]) + LOAD_FIXED_1 / 2) >> LOAD_SHIFT;
+        atomic_store(&load_avg[i], next, ATOMIC_RELAXED);
+    }
+    timer_arm_after(timer, LOAD_INTERVAL_NS);
+}
+
+static errno_t loadavg_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    for (size_t i = 0; i < count; i++) {
+        const uint32_t milli = (atomic_load(&load_avg[index + i], ATOMIC_RELAXED) * 1000) >> LOAD_SHIFT;
+        memcpy((uint32_t*)buf + i, &milli, sizeof(milli));
+    }
+    *out_len = count * sizeof(uint32_t);
+    return 0;
+}
+
+static const struct sys_attr loadavg_attr =
+    SYS_ATTR_ARRAY("sched_loadavg", uint32_t, countof(load_avg), 0444, loadavg_get);
+
+static errno_t cpu_time_get(struct sys_node* attr, uint64_t index, size_t count, void* buf, size_t* out_len) {
+    struct scheduler* sched = sys_node_priv(attr);
+    const enum sched_time which = sys_node_arg(attr);
+    return sys_put_u64(buf, atomic_load(&sched->acct.time[which], ATOMIC_RELAXED));
+}
+
+static const struct sys_attr cpu_attrs[] = {
+    SYS_ATTR("user", uint64_t, 0444, cpu_time_get, SCHED_TIME_USER),
+    SYS_ATTR("system", uint64_t, 0444, cpu_time_get, SCHED_TIME_SYSTEM),
+    SYS_ATTR("irq", uint64_t, 0444, cpu_time_get, SCHED_TIME_IRQ),
+    SYS_ATTR("idle", uint64_t, 0444, cpu_time_get, SCHED_TIME_IDLE),
+};
+
+[[__init]]
+static void sched_sysfs_init(struct boot_info*) {
+    timer_init(&load_timer, load_tick);
+    timer_arm_after(&load_timer, LOAD_INTERVAL_NS);
+
+    errno_t status = sys_attr_create(sys_kernel_node(), &loadavg_attr, nullptr);
+    if (status)
+        log_warn("sched: Unable to create /sys/kernel/sched_loadavg (%i)\n", status);
+
+    struct sys_node* cpus;
+    // Every CPU gets a directory with its time counters.
+    status = sys_subsystem_create("cpu", &cpus);
+    for (size_t i = 0; !status && i < percpu_count(); i++) {
+        char name[16];
+        ksnprintf(name, sizeof(name), "%zu", i);
+        struct sys_node* node;
+        struct scheduler* sched = &percpu_cpu(i)->sched;
+        status = sys_dir_create(cpus, name, 0555, sched, &node);
+        if (!status)
+            status = sys_attrs_create(node, cpu_attrs, countof(cpu_attrs), sched);
+    }
+    if (status)
+        log_warn("sched: Unable to create /sys/cpu (%i)\n", status);
+}
+INIT_TASK(sched_sysfs_stage, "lib.sched.sysfs", sched_sysfs_init);
+INIT_DEPENDS(sched_sysfs_stage, sysfs_stage);
+INIT_DEPENDS(sched_sysfs_stage, sched_stage);

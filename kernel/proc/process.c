@@ -2,6 +2,7 @@
 
 #include <core/assert.h>
 #include <core/atomic.h>
+#include <core/clock.h>
 #include <core/console.h>
 #include <core/hashmap.h>
 #include <core/irq.h>
@@ -11,11 +12,13 @@
 #include <core/utils.h>
 #include <dev/tty/tty.h>
 #include <fs/exec/exec.h>
+#include <fs/sysfs.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <mem/vma.h>
 #include <mem/vmo.h>
 #include <proc/futex.h>
+#include <proc/private.h>
 #include <proc/process.h>
 #include <proc/sched.h>
 #include <sync/epoch.h>
@@ -29,8 +32,8 @@
 static struct process kernel_process;
 static atomic_bool kernel_process_ready;
 
-static mutex_t tree_lock;
-static mutex_t session_lock;
+mutex_t tree_lock;
+mutex_t session_lock;
 static struct rwlock pid_lock;
 static hashmap(pid_t, struct process*) pid_table;
 static atomic_int next_pid = 1;
@@ -178,6 +181,7 @@ static void process_init_common(struct process* proc) {
     mutex_init(&proc->files_lock);
     vec_init(&proc->identity.groups);
     ptimer_set_init(&proc->ptimers);
+    proc->start_ns = clock_get_elapsed_ns();
 }
 
 static void cmdline_free(char* cmdline, size_t len) {
@@ -461,6 +465,8 @@ static void process_publish(struct process* parent, struct process* proc) {
     proc->parent = parent;
     tailq_insert_tail(&parent->children, proc, sibling);
     mutex_unlock(&tree_lock);
+
+    process_sys_add(proc);
 }
 
 static void close_files(struct process* proc, bool only_cloexec) {
@@ -966,6 +972,11 @@ static void reap(struct process* parent, struct process* child) {
     rwlock_write_lock(&pid_lock);
     hashmap_remove(&pid_table, child->pid, hashmap_hash_default, hashmap_eq_default);
     rwlock_write_unlock(&pid_lock);
+
+    // The process is gone and shouldn't show up in sysfs anymore.
+    task_sys_publish(child, nullptr);
+    if (child->sys)
+        sys_node_remove(child->sys);
 
     uint64_t utime, stime;
     process_times(child, &utime, &stime);

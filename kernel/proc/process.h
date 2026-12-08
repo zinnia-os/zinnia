@@ -50,6 +50,8 @@ enum process_state {
     PROCESS_ZOMBIE,
 };
 
+struct sys_node;
+
 struct process {
     struct refcount rc;
     pid_t pid;
@@ -73,6 +75,7 @@ struct process {
     _Atomic(uint64_t) dead_stime_ns;
     _Atomic(uint64_t) child_utime_ns;
     _Atomic(uint64_t) child_stime_ns;
+    uint64_t start_ns;
 
     mutex_t lock;
     char name[PROCESS_NAME_MAX];
@@ -97,6 +100,9 @@ struct process {
 
     mutex_t files_lock;
     struct fd_table files;
+
+    struct sys_node* sys;
+    struct sys_node* tasks_sys;
 };
 
 struct process* process_kernel();
