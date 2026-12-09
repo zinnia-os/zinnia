@@ -122,6 +122,19 @@ impl INode {
         granted
     }
 
+    pub fn check_sticky(&self, victim: &INode, ident: &Identity) -> EResult<()> {
+        if ident.is_effective_superuser() || !self.mode.lock().contains(Mode::Sticky) {
+            return Ok(());
+        }
+
+        let euid = ident.effective_user_id;
+        if euid != *victim.uid.lock() && euid != *self.uid.lock() {
+            return Err(Errno::EPERM);
+        }
+
+        Ok(())
+    }
+
     pub fn check_exec(&self, ident: &Identity) -> EResult<()> {
         if !matches!(self.node_ops, NodeOps::Regular(_)) {
             return Err(Errno::EACCES);

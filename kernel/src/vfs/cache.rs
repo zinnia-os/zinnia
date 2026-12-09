@@ -147,7 +147,7 @@ impl PathNode {
 
             current_node.entry.get_inode().unwrap().try_access(
                 identity,
-                AccessFlags::empty(),
+                AccessFlags::Exec,
                 flags.contains(LookupFlags::UseRealId),
             )?;
 
@@ -246,6 +246,20 @@ impl PathNode {
             break;
         }
         Ok(Self { mount, entry })
+    }
+
+    pub fn parent_inode(&self, identity: &Identity, access: AccessFlags) -> EResult<Arc<INode>> {
+        let parent = self
+            .lookup_parent()?
+            .entry
+            .get_inode()
+            .ok_or(Errno::ENOENT)?;
+        if !matches!(parent.node_ops, NodeOps::Directory(_)) {
+            return Err(Errno::ENOTDIR);
+        }
+
+        parent.try_access(identity, access, false)?;
+        Ok(parent)
     }
 
     pub fn lookup_parent(&self) -> EResult<Self> {

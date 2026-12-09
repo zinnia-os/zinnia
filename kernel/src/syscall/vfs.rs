@@ -1001,9 +1001,9 @@ pub fn renameat(old_fd: i32, old_path: VirtAddr, new_fd: i32, new_path: VirtAddr
         LookupFlags::MustExist,
     )?;
 
-    let old_parent_node = old_node.lookup_parent()?;
-    let old_parent_inode = old_parent_node.entry.get_inode().ok_or(Errno::ENOENT)?;
-    old_parent_inode.try_access(&identity, AccessFlags::Write, false)?;
+    let moved_inode = old_node.entry.get_inode().ok_or(Errno::ENOENT)?;
+    let old_parent_inode =
+        old_node.parent_inode(&identity, AccessFlags::Write | AccessFlags::Exec)?;
 
     let new_node = PathNode::lookup(
         root,
@@ -1013,9 +1013,18 @@ pub fn renameat(old_fd: i32, old_path: VirtAddr, new_fd: i32, new_path: VirtAddr
         LookupFlags::empty(),
     )?;
 
-    let new_parent_node = new_node.lookup_parent()?;
-    let new_parent_inode = new_parent_node.entry.get_inode().ok_or(Errno::ENOENT)?;
-    new_parent_inode.try_access(&identity, AccessFlags::Write, false)?;
+    let new_parent_inode =
+        new_node.parent_inode(&identity, AccessFlags::Write | AccessFlags::Exec)?;
+
+    old_parent_inode.check_sticky(&moved_inode, &identity)?;
+    if let Some(existing) = new_node.entry.get_inode() {
+        new_parent_inode.check_sticky(&existing, &identity)?;
+    }
+    if matches!(moved_inode.node_ops, NodeOps::Directory(_))
+        && !Arc::ptr_eq(&old_parent_inode, &new_parent_inode)
+    {
+        moved_inode.try_access(&identity, AccessFlags::Write, false)?;
+    }
 
     match &old_parent_inode.node_ops {
         NodeOps::Directory(x) => x.rename(
@@ -1480,9 +1489,8 @@ pub fn linkat(
         LookupFlags::MustNotExist,
     )?;
 
-    let new_parent_node = new_node.lookup_parent()?;
-    let new_parent_inode = new_parent_node.entry.get_inode().ok_or(Errno::ENOENT)?;
-    new_parent_inode.try_access(&identity, AccessFlags::Write, false)?;
+    let new_parent_inode =
+        new_node.parent_inode(&identity, AccessFlags::Write | AccessFlags::Exec)?;
 
     match &new_parent_inode.node_ops {
         NodeOps::Directory(x) => x.link(&new_parent_inode, &new_node, &target_inode, &identity),

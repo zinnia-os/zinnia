@@ -326,12 +326,8 @@ impl File {
                     return Err(Errno::ENOENT);
                 }
 
-                let parent = file_path
-                    .lookup_parent()
-                    .and_then(|p| p.entry.get_inode().ok_or(Errno::ENOENT))
-                    .expect("Entry should always have a parent");
-
-                parent.try_access(identity, AccessFlags::Write | AccessFlags::Exec, false)?;
+                let parent =
+                    file_path.parent_inode(identity, AccessFlags::Write | AccessFlags::Exec)?;
 
                 match &parent.node_ops {
                     NodeOps::Directory(x) => {

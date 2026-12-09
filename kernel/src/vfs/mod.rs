@@ -55,13 +55,7 @@ pub fn mkdir(
     identity: &Identity,
 ) -> EResult<PathNode> {
     let path = PathNode::lookup(root.clone(), cwd, path, identity, LookupFlags::MustNotExist)?;
-
-    let parent_inode = path
-        .lookup_parent()?
-        .entry
-        .get_inode()
-        .ok_or(Errno::ENOENT)?;
-    parent_inode.try_access(identity, AccessFlags::Write, false)?;
+    let parent_inode = path.parent_inode(identity, AccessFlags::Write | AccessFlags::Exec)?;
 
     match &parent_inode.node_ops {
         NodeOps::Directory(x) => {
@@ -81,13 +75,7 @@ pub fn symlink(
     identity: &Identity,
 ) -> EResult<()> {
     let path = PathNode::lookup(root.clone(), cwd, path, identity, LookupFlags::MustNotExist)?;
-
-    let parent_inode = path
-        .lookup_parent()?
-        .entry
-        .get_inode()
-        .ok_or(Errno::ENOENT)?;
-    parent_inode.try_access(identity, AccessFlags::Write, false)?;
+    let parent_inode = path.parent_inode(identity, AccessFlags::Write | AccessFlags::Exec)?;
 
     // Create the symlink in the parent directory.
     match &parent_inode.node_ops {
@@ -104,9 +92,8 @@ pub fn unlink(root: PathNode, cwd: PathNode, path: &[u8], identity: &Identity) -
         return Err(Errno::EISDIR);
     }
 
-    let parent = node.lookup_parent()?;
-    let parent_inode = parent.entry.get_inode().ok_or(Errno::ENOENT)?;
-    parent_inode.try_access(identity, AccessFlags::Write, false)?;
+    let parent_inode = node.parent_inode(identity, AccessFlags::Write | AccessFlags::Exec)?;
+    parent_inode.check_sticky(&inode, identity)?;
 
     match &parent_inode.node_ops {
         NodeOps::Directory(x) => x.unlink(&parent_inode, &node, identity),
@@ -135,9 +122,8 @@ pub fn rmdir(root: PathNode, cwd: PathNode, path: &[u8], identity: &Identity) ->
         return Err(Errno::ENOTEMPTY);
     }
 
-    let parent = node.lookup_parent()?;
-    let parent_inode = parent.entry.get_inode().ok_or(Errno::ENOENT)?;
-    parent_inode.try_access(identity, AccessFlags::Write, false)?;
+    let parent_inode = node.parent_inode(identity, AccessFlags::Write | AccessFlags::Exec)?;
+    parent_inode.check_sticky(&inode, identity)?;
 
     match &parent_inode.node_ops {
         NodeOps::Directory(x) => x.rmdir(&parent_inode, &node, identity),
@@ -155,11 +141,7 @@ pub fn mknod(
     identity: &Identity,
 ) -> EResult<()> {
     let path = PathNode::lookup(root.clone(), cwd, path, identity, LookupFlags::MustNotExist)?;
-    let parent = path
-        .lookup_parent()
-        .and_then(|p| p.entry.get_inode().ok_or(Errno::ENOENT))
-        .expect("Entry has no parent node?");
-    parent.try_access(identity, AccessFlags::Write, false)?;
+    let parent = path.parent_inode(identity, AccessFlags::Write | AccessFlags::Exec)?;
 
     let dir = match &parent.node_ops {
         NodeOps::Directory(x) => x,
