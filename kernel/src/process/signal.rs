@@ -580,8 +580,14 @@ fn prepare_signal(proc: &Arc<Process>, sig: Signal, blocked: bool) -> bool {
         }
     }
 
+    let actions = proc.signal_actions.lock();
+    let action = actions.get_action(sig);
+    if proc.get_pid() == 1 && action.is_default() && !blocked {
+        return false;
+    }
+
     // Drop ignored signals at send time, unless they are blocked.
-    !(!sig.is_uncatchable() && !blocked && proc.signal_actions.lock().get_action(sig).ignores(sig))
+    !(!sig.is_uncatchable() && !blocked && action.ignores(sig))
 }
 
 /// Queue a signal on the given thread and wake it if it is sleeping.
