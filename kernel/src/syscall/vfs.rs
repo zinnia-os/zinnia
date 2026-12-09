@@ -1573,6 +1573,11 @@ pub fn mount(
     flags: u32,
     data_ptr: VirtAddr,
 ) -> EResult<usize> {
+    let proc = Scheduler::get_current().get_process();
+    if !proc.identity.lock().is_effective_superuser() {
+        return Err(Errno::EPERM);
+    }
+
     let fs_type = UserCStr::new(type_ptr)
         .as_cstring(PATH_MAX)
         .ok_or(Errno::EFAULT)?;
@@ -1583,7 +1588,6 @@ pub fn mount(
 
     let mount_flags = MountFlags::from_bits_truncate(flags);
 
-    let proc = Scheduler::get_current().get_process();
     let root = proc.root_dir.lock().clone();
     let cwd = proc.working_dir.lock().clone();
     let identity = proc.identity.lock().clone();
@@ -1604,9 +1608,13 @@ pub fn mount(
 
 #[wrap_syscall]
 pub fn chroot(path: VirtAddr) -> EResult<usize> {
+    let proc = Scheduler::get_current().get_process();
+    if !proc.identity.lock().is_effective_superuser() {
+        return Err(Errno::EPERM);
+    }
+
     let path = UserCStr::new(path).as_vec(PATH_MAX).ok_or(Errno::EFAULT)?;
 
-    let proc = Scheduler::get_current().get_process();
     let root = proc.root_dir.lock().clone();
     let cwd = proc.working_dir.lock().clone();
     let identity = proc.identity.lock().clone();
@@ -1632,11 +1640,15 @@ pub fn chroot(path: VirtAddr) -> EResult<usize> {
 
 #[wrap_syscall]
 pub fn umount(dir_ptr: VirtAddr, _flags: u32) -> EResult<usize> {
+    let proc = Scheduler::get_current().get_process();
+    if !proc.identity.lock().is_effective_superuser() {
+        return Err(Errno::EPERM);
+    }
+
     let dir = UserCStr::new(dir_ptr)
         .as_vec(PATH_MAX)
         .ok_or(Errno::EFAULT)?;
 
-    let proc = Scheduler::get_current().get_process();
     let root = proc.root_dir.lock().clone();
     let cwd = proc.working_dir.lock().clone();
     let identity = proc.identity.lock().clone();
