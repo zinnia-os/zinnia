@@ -149,6 +149,10 @@ impl Process {
         self.parent.lock().as_ref().and_then(Weak::upgrade)
     }
 
+    pub fn fd_limit(&self) -> usize {
+        self.limits.lock().open_max.rlim_cur
+    }
+
     pub const fn clamp_nice(nice: i32) -> i8 {
         nice.clamp(PRIO_MIN as i32, PRIO_MAX as i32 - 1) as i8
     }

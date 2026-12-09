@@ -45,6 +45,9 @@ fn open_socket_file(
     File::open_with_anon_inode(inode, socket, flags)
 }
 
+const SOCKET_CONTROL_MAX: usize = 0x10000;
+const SOCKET_OPTION_MAX: usize = 256;
+
 /// Check if the file for an fd has NonBlocking set.
 fn is_fd_nonblocking(fd: i32) -> EResult<bool> {
     let proc = Scheduler::get_current().get_process();
@@ -55,7 +58,7 @@ fn is_fd_nonblocking(fd: i32) -> EResult<bool> {
 
 /// Read raw sockaddr bytes from user memory.
 fn read_sockaddr(ptr: UserPtr<u8>, addr_length: usize) -> EResult<Vec<u8>> {
-    if ptr.is_null() || addr_length == 0 {
+    if ptr.is_null() || addr_length == 0 || addr_length > size_of::<sockaddr_storage>() {
         return Err(Errno::EINVAL);
     }
     let mut buf = vec![0u8; addr_length];
@@ -266,14 +269,12 @@ pub fn sendmsg(fd: i32, hdr: VirtAddr, flags: i32) -> EResult<usize> {
 
     let msg = hdr_ptr.read().ok_or(Errno::EFAULT)?;
 
-    let iovcnt = msg.msg_iovlen as usize;
-    let mut iovecs = Vec::with_capacity(iovcnt);
-    for i in 0..iovcnt {
-        iovecs.push(msg.msg_iov.offset(i).read().ok_or(Errno::EFAULT)?);
-    }
-    let mut iter = IovecIter::new(&iovecs)?;
+    let mut iter = IovecIter::from_user(msg.msg_iov, msg.msg_iovlen as usize)?;
 
     let ctrl_len = msg.msg_controllen as usize;
+    if ctrl_len > SOCKET_CONTROL_MAX {
+        return Err(Errno::ENOBUFS);
+    }
     let ctrl_buf = if ctrl_len > 0 && !msg.msg_control.is_null() {
         let ptr = UserPtr::<u8>::new(msg.msg_control.addr());
         let mut v = vec![0u8; ctrl_len];
@@ -284,10 +285,7 @@ pub fn sendmsg(fd: i32, hdr: VirtAddr, flags: i32) -> EResult<usize> {
     };
 
     let name_buf = if msg.msg_namelen > 0 && !msg.msg_name.is_null() {
-        let ptr = UserPtr::<u8>::new(msg.msg_name.addr());
-        let mut v = vec![0u8; msg.msg_namelen as usize];
-        ptr.read_slice(&mut v).ok_or(Errno::EFAULT)?;
-        v
+        read_sockaddr(UserPtr::new(msg.msg_name.addr()), msg.msg_namelen as usize)?
     } else {
         Vec::new()
     };
@@ -313,16 +311,14 @@ pub fn recvmsg(fd: i32, hdr: VirtAddr, flags: i32) -> EResult<usize> {
 
     let msg = hdr_ptr.read().ok_or(Errno::EFAULT)?;
 
-    let iovcnt = msg.msg_iovlen as usize;
-    let mut iovecs = Vec::with_capacity(iovcnt);
-    for i in 0..iovcnt {
-        iovecs.push(msg.msg_iov.offset(i).read().ok_or(Errno::EFAULT)?);
-    }
-    let mut iter = IovecIter::new(&iovecs)?;
+    let mut iter = IovecIter::from_user(msg.msg_iov, msg.msg_iovlen as usize)?;
 
-    let ctrl_cap = msg.msg_controllen as usize;
+    let ctrl_cap = match msg.msg_control.is_null() {
+        true => 0,
+        false => (msg.msg_controllen as usize).min(SOCKET_CONTROL_MAX),
+    };
     let mut ctrl_buf = vec![0u8; ctrl_cap];
-    let name_cap = msg.msg_namelen as usize;
+    let name_cap = (msg.msg_namelen as usize).min(size_of::<sockaddr_storage>());
     let mut name_buf = vec![0u8; name_cap];
     let name = if name_cap > 0 && !msg.msg_name.is_null() {
         Some(name_buf.as_mut_slice())
@@ -388,11 +384,11 @@ pub fn getsockopt(
     let socket = get_socket(fd)?;
 
     let max_len = size_ptr.read().ok_or(Errno::EFAULT)? as usize;
-    let mut buf = vec![0u8; max_len];
+    let mut buf = vec![0u8; max_len.min(SOCKET_OPTION_MAX)];
 
     let actual_len = socket.ops.getsockopt(layer, number, &mut buf)?;
 
-    let copy_len = max_len.min(actual_len);
+    let copy_len = buf.len().min(actual_len);
     if copy_len > 0 {
         buf_ptr.write_slice(&buf[..copy_len]).ok_or(Errno::EFAULT)?;
     }
@@ -406,6 +402,10 @@ pub fn getsockopt(
 #[wrap_syscall]
 pub fn setsockopt(fd: i32, layer: i32, number: i32, buffer: VirtAddr, size: usize) -> EResult<()> {
     let buf_ptr = UserPtr::<u8>::new(buffer);
+
+    if size > SOCKET_OPTION_MAX {
+        return Err(Errno::EINVAL);
+    }
 
     let socket = get_socket(fd)?;
 

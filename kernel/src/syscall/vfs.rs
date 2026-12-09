@@ -11,7 +11,7 @@ use crate::{
         epoll::{EPOLL_CTL_ADD, EPOLL_CTL_DEL, EPOLL_CTL_MOD, EPOLLEXCLUSIVE, epoll_event},
         fcntl::{O_CLOEXEC, *},
         ioctls::FIONBIO,
-        limits::PATH_MAX,
+        limits::{PATH_MAX, SYMLINK_MAX},
         mode_t,
         poll::pollfd,
         signal::{SFD_CLOEXEC, SFD_NONBLOCK, sigset_t},
@@ -68,13 +68,7 @@ pub fn readv(fd: i32, iov: VirtAddr, iovcnt: usize) -> EResult<isize> {
         return Err(Errno::EBADF);
     }
 
-    let iov_ptr = UserPtr::<iovec>::new(iov);
-    let mut iovecs = Vec::with_capacity(iovcnt);
-    for i in 0..iovcnt {
-        iovecs.push(iov_ptr.offset(i).read().ok_or(Errno::EFAULT)?);
-    }
-
-    let mut iter = IovecIter::new(&iovecs)?;
+    let mut iter = IovecIter::from_user(UserPtr::new(iov), iovcnt)?;
     file.read(&mut iter)
 }
 
@@ -107,13 +101,7 @@ pub fn writev(fd: i32, iov: VirtAddr, iovcnt: usize) -> EResult<isize> {
         return Err(Errno::EBADF);
     }
 
-    let iov_ptr = UserPtr::<iovec>::new(iov);
-    let mut iovecs = Vec::with_capacity(iovcnt);
-    for i in 0..iovcnt {
-        iovecs.push(iov_ptr.offset(i).read().ok_or(Errno::EFAULT)?);
-    }
-
-    let mut iter = IovecIter::new(&iovecs)?;
+    let mut iter = IovecIter::from_user(UserPtr::new(iov), iovcnt)?;
     file.write(&mut iter)
 }
 
@@ -553,7 +541,8 @@ pub fn fchdir(fd: i32) -> EResult<()> {
 
 #[wrap_syscall]
 pub fn getdents(fd: i32, addr: VirtAddr, len: usize) -> EResult<usize> {
-    if len == 0 {
+    let count = (len / size_of::<dirent>()).min(32);
+    if count == 0 {
         return Err(Errno::EINVAL);
     }
 
@@ -573,7 +562,7 @@ pub fn getdents(fd: i32, addr: VirtAddr, len: usize) -> EResult<usize> {
             d_type: 0,
             d_name: [0u8; _]
         };
-        len / size_of::<dirent>()
+        count
     ];
 
     let identity = proc.identity.lock().clone();
@@ -674,6 +663,10 @@ pub fn ppoll(
     timeout_ptr: VirtAddr,
     sigmask_ptr: VirtAddr,
 ) -> EResult<usize> {
+    if nfds > Scheduler::get_current().get_process().fd_limit() {
+        return Err(Errno::EINVAL);
+    }
+
     // Read the pollfd array from userspace
     let fds_ptr = UserPtr::<pollfd>::new(fds_ptr);
     let mut fds = vec![
@@ -1546,17 +1539,17 @@ pub fn readlinkat(at: i32, path: VirtAddr, buf: VirtAddr, buf_len: usize) -> ERe
             .clone()
     };
 
-    let path = UserCStr::new(path).as_vec(PATH_MAX).ok_or(Errno::EINVAL)?;
+    let path = UserCStr::new(path).as_vec(PATH_MAX).ok_or(Errno::EFAULT)?;
     let root = proc.root_dir.lock().clone();
     let identity = proc.identity.lock().clone();
     let node = PathNode::lookup(root, at, &path, &identity, LookupFlags::MustExist)?;
-    let inode = node.entry.get_inode().ok_or(Errno::EBADF)?;
+    let inode = node.entry.get_inode().ok_or(Errno::ENOENT)?;
     let ops = match &inode.node_ops {
         NodeOps::SymbolicLink(x) => x,
         _ => return Err(Errno::EINVAL)?,
     };
 
-    let mut result = vec![0u8; buf_len];
+    let mut result = vec![0u8; buf_len.min(SYMLINK_MAX)];
     let read = ops.read_link(&inode, &mut result)?;
 
     let mut buf = UserPtr::new(buf);
@@ -1797,7 +1790,8 @@ pub fn epoll_pwait(
     let deadline = (timeout_ms > 0)
         .then(|| clock::get_elapsed().saturating_add(Duration::from_millis(timeout_ms as u64)));
 
-    let out = epoll.wait(maxevents as usize, deadline, nonblocking)?;
+    let max_events = (maxevents as usize).min(1024);
+    let out = epoll.wait(max_events, deadline, nonblocking)?;
 
     let mut writer = UserPtr::<epoll_event>::new(events_ptr);
     writer.write_slice(&out).ok_or(Errno::EFAULT)?;

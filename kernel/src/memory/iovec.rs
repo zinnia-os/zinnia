@@ -1,14 +1,15 @@
 use crate::{
     arch,
-    memory::VirtAddr,
+    memory::{UserPtr, VirtAddr},
     posix::errno::{EResult, Errno},
-    uapi::uio::iovec,
+    uapi::{limits::IOV_MAX, uio::iovec},
 };
+use alloc::{borrow::Cow, vec};
 
 /// An [`IovecIter`] can *never* be used outside of the address space it was created in.
 #[derive(Debug)]
 pub struct IovecIter<'a> {
-    iovecs: &'a [iovec],
+    iovecs: Cow<'a, [iovec]>,
     total_len: usize,
     total_offset: usize,
     current_idx: usize,
@@ -20,8 +21,22 @@ impl<'a> !Sync for IovecIter<'a> {}
 
 impl<'a> IovecIter<'a> {
     pub fn new(iovecs: &'a [iovec]) -> EResult<Self> {
+        Self::from_cow(Cow::Borrowed(iovecs))
+    }
+
+    pub fn from_user(iov: UserPtr<iovec>, count: usize) -> EResult<Self> {
+        if count > IOV_MAX {
+            return Err(Errno::EINVAL);
+        }
+
+        let mut iovecs = vec![iovec::default(); count];
+        iov.read_slice(&mut iovecs).ok_or(Errno::EFAULT)?;
+        Self::from_cow(Cow::Owned(iovecs))
+    }
+
+    fn from_cow(iovecs: Cow<'a, [iovec]>) -> EResult<Self> {
         // Check if all addresses are in user memory.
-        for i in iovecs {
+        for i in iovecs.iter() {
             if i.len != 0 && !arch::virt::is_user_range(i.base, i.len) {
                 return Err(Errno::EFAULT);
             }
@@ -30,6 +45,9 @@ impl<'a> IovecIter<'a> {
         let mut total_len: usize = 0;
         for i in iovecs.iter() {
             total_len = total_len.checked_add(i.len).ok_or(Errno::EINVAL)?;
+        }
+        if total_len > i32::MAX as usize {
+            return Err(Errno::EINVAL);
         }
 
         Ok(Self {
@@ -71,7 +89,7 @@ impl<'a> IovecIter<'a> {
         }
 
         Self {
-            iovecs,
+            iovecs: Cow::Borrowed(iovecs),
             total_len: iovecs.iter().map(|x| x.len).sum(),
             total_offset: 0,
             current_idx: 0,
