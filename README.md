@@ -15,13 +15,11 @@ Zinnia is a lightweight Unix-like monolithic kernel targeting 64-bit devices.
 
 To build the kernel you need:
 - `meson`
-- a `kconfig` frontend (like `kconfiglib` via `pip`)
 - a GNU-like C compiler with support for C23 (e.g. `gcc` or `clang`)
 
 To configure, run:
 ```sh
-ARCH=x86_64 alldefconfig
-meson setup $build_dir
+meson setup $build_dir --cross-file=toolchain/x86_64.cross-file
 ```
 
 And to build:

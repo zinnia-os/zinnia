@@ -15,7 +15,7 @@
 #include <config.h>
 #include <string.h>
 
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
 #include <dev/acpi/acpi.h>
 #endif
 
@@ -162,7 +162,7 @@ static bool fdt_stage_init(struct boot_info* info) {
 }
 INIT_TASK(fdt_stage, "dev.dt", fdt_stage_init);
 INIT_DEPENDS(fdt_stage, mem_stage);
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
 // ACPI might fail, but we still want to run the fdt_stage in that case.
 INIT_WANTS(fdt_stage, acpi_stage);
 #endif

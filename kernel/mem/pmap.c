@@ -9,7 +9,6 @@
 #include <config.h>
 
 // TODO: For now, we assume that we can do generic PTE lookups on every arch that has a MMU.
-static_assert(CONFIG_HAVE_MMU_GENERIC);
 
 errno_t pmap_new_kernel(struct pmap* pt, enum alloc_flags flags) {
     flags &= ~ALLOC_NOZERO;

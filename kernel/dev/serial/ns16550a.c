@@ -16,7 +16,7 @@
 #include <config.h>
 #include <string.h>
 
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
 #include <dev/acpi/acpi.h>
 #endif
 
@@ -203,7 +203,7 @@ static struct fdt_driver ns16550a_fdt_driver = {
     .probe = ns16550a_fdt_probe,
 };
 
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
 static errno_t ns16550a_acpi_probe(struct acpi_device* adev, const struct acpi_match* match) {
     struct ns16550a_device* dev = mem_alloc(sizeof(*dev), 0);
     if (!dev)
@@ -266,7 +266,7 @@ static errno_t ns16550a_entry(struct module*) {
     errno_t status = fdt_driver_register(&ns16550a_fdt_driver);
     if (status && status != ENODEV)
         return status;
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
     status = acpi_driver_register(&ns16550a_acpi_driver);
     if (status && status != ENODEV)
         return status;

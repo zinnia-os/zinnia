@@ -6,6 +6,8 @@ kernel_sources += files(
     'init.c',
     'mmio.c',
     'page.c',
+    'pmap.c',
+    'shootdown.c',
     'stack.c',
     'stats.c',
     'usercopy.c',
@@ -14,12 +16,4 @@ kernel_sources += files(
     'vmo.c',
 )
 
-if kconfig.get('CONFIG_HAVE_MMU', 'n') == 'y'
-    kernel_sources += files(
-        'pmap.c',
-    )
-endif
-
-if kconfig.get('CONFIG_HAVE_TLB_SHOOTDOWN_IPI', 'n') == 'y'
-    kernel_sources += files('shootdown.c')
-endif
+cfg.set10('CONFIG_HAVE_MMU_SPLIT_ROOT', target_machine.cpu_family() == 'aarch64')

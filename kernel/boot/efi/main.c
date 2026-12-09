@@ -2,6 +2,7 @@
 
 #include <boot/efi/stub.h>
 #include <mem/mmio.h>
+#include <config.h>
 #include <string.h>
 
 constexpr size_t MEM_MAP_SLACK = 64;
@@ -315,6 +316,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table* st) {
         }
     }
 
+#if CONFIG_HAVE_ACPI
     // Find the RSDP.
     for (size_t i = 0; i < st->number_of_table_entries; i++) {
         const struct efi_configuration_table* table = &st->configuration_table[i];
@@ -325,6 +327,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table* st) {
         if (!memcmp(&table->vendor_guid, &EFI_ACPI_10_TABLE_GUID, sizeof(struct efi_guid)))
             info->rsdp = (uint64_t)table->vendor_table;
     }
+#endif
 
     // Find the device tree blob.
     for (size_t i = 0; i < st->number_of_table_entries; i++) {

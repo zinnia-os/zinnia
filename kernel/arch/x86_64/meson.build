@@ -5,6 +5,7 @@ kernel_c_args += [
 ]
 
 kernel_sources += files(
+    'acpi.c',
     'apic.c',
     'archctl.c',
     'bootcon.c',
@@ -13,6 +14,7 @@ kernel_sources += files(
     'idt.c',
     'ioapic.c',
     'irq.c',
+    'pci.c',
     'percpu.c',
     'pmap.c',
     'random.c',
@@ -25,11 +27,3 @@ kernel_sources += files(
     'tsc.c',
     'usercopy.c',
 )
-
-if kconfig.get('CONFIG_PCI', 'n') == 'y'
-    kernel_sources += files('pci.c')
-endif
-
-if kconfig.get('CONFIG_ACPI', 'n') == 'y'
-    kernel_sources += files('acpi.c')
-endif

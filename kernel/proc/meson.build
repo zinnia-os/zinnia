@@ -3,10 +3,7 @@ kernel_sources += files(
     'process.c',
     'ptimer.c',
     'sched.c',
+    'sched_dumb.c',
     'signal.c',
     'sysfs.c',
 )
-
-if kconfig.get('CONFIG_SCHED_DUMB', 'n') == 'y'
-    kernel_sources += files('sched_dumb.c')
-endif

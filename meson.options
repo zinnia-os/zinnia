@@ -6,10 +6,38 @@ option(
 )
 
 option(
-    'config_path',
+    'kernel_flavor',
     type: 'string',
-    value: '.config',
-    description: 'Relative path to the generated Kconfig file',
+    value: 'vanilla',
+    description: 'Kernel flavor name',
+)
+
+option(
+    'modules',
+    type: 'feature',
+    value: 'enabled',
+    description: 'Build drivers as loadable modules where possible, instead of linking them into the kernel',
+)
+
+option(
+    'efistub',
+    type: 'feature',
+    value: 'enabled',
+    description: 'Build the EFI stub loader',
+)
+
+option(
+    'limine',
+    type: 'feature',
+    value: 'disabled',
+    description: 'Build the Limine protocol loader',
+)
+
+option(
+    'ktest',
+    type: 'feature',
+    value: 'disabled',
+    description: 'Build the kernel test suite and the meson test harness',
 )
 
 option(

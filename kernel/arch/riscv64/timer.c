@@ -13,7 +13,7 @@
 #include <config.h>
 #include <stdint.h>
 
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
 #include <dev/acpi/acpi.h>
 #include <uacpi/acpi.h>
 #include <uacpi/status.h>
@@ -76,7 +76,7 @@ INIT_TASK(time_fdt_stage, "arch.riscv64.time.fdt", time_fdt_init);
 INIT_DEPENDS(time_fdt_stage, fdt_stage);
 INIT_ENTAILS(time_fdt_stage, percpu_stage);
 
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
 
 // Find the timer frequency using the ACPI RHCT.
 [[__init]]

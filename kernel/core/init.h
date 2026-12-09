@@ -6,7 +6,6 @@
 #include <core/compiler.h>
 #include <core/types.h>
 #include <core/utils.h>
-#include <config.h>
 #include <stdint.h>
 
 #define __init                  __used, __section(".init.text"), __cold

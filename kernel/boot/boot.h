@@ -57,7 +57,7 @@ struct boot_info {
     struct boot_framebuffer fb;
     phys_t dtb;
     size_t dtb_size;
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
     phys_t rsdp;
 #endif
 };

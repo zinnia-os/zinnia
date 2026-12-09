@@ -61,7 +61,7 @@ subdir('dev')
 subdir('fs')
 subdir('net')
 
-if kconfig.get('CONFIG_KTEST', 'n') == 'y'
+if ktest
     kernel_sources += ktest_sources
 endif
 
@@ -77,15 +77,12 @@ modular_modules = {}
 builtin_libs = []
 
 foreach name, sources : modules
-    state = kconfig.get('CONFIG_' + name.to_upper(), 'n')
-    if state == 'n'
-        continue
-    endif
-    mod_summary += {name: state == 'm' ? 'module' : 'builtin'}
-    if state == 'm'
+    if get_option('modules').allowed()
+        mod_summary += {name: 'module'}
         modular_modules += {name: sources}
         continue
     endif
+    mod_summary += {name: 'builtin'}
     builtin_libs += static_library(
         name,
         sources: sources,

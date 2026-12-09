@@ -17,8 +17,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -Syu --noconfirm --needed git tar clang lld llvm meson ninja \
-            python-pip qemu-system-x86 edk2-ovmf
-          pip install --break-system-packages kconfiglib
+            qemu-system-x86 edk2-ovmf
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,11 +28,11 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: |
-          alldefconfig
+          ktest=disabled
           if [ "$ARCH" = x86_64 ]; then
-            setconfig BOOT_EFISTUB=y KTEST=y
+            ktest=enabled
           fi
-          meson setup build --cross-file="toolchain/$ARCH.cross-file"
+          meson setup build --cross-file="toolchain/$ARCH.cross-file" -Dktest=$ktest
 
       - name: Build
         run: meson compile -C build

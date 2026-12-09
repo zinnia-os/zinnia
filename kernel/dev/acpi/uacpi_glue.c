@@ -82,7 +82,6 @@ void uacpi_kernel_vlog(uacpi_log_level lvl, const uacpi_char* msg, uacpi_va_list
 }
 
 uacpi_status uacpi_kernel_pci_device_open(uacpi_pci_address address, uacpi_handle* out_handle) {
-#if CONFIG_PCI
     struct pci_address addr = {
         .domain = address.segment,
         .bus = address.bus,
@@ -100,16 +99,12 @@ uacpi_status uacpi_kernel_pci_device_open(uacpi_pci_address address, uacpi_handl
     dev->access = access;
     *out_handle = dev;
     return UACPI_STATUS_OK;
-#else
-    return UACPI_STATUS_NOT_FOUND;
-#endif
 }
 
 void uacpi_kernel_pci_device_close(uacpi_handle handle) {
     mem_free(handle, sizeof(struct pci_device));
 }
 
-#if CONFIG_PCI
 #define PCI_READ(width) \
     uacpi_status uacpi_kernel_pci_read##width(uacpi_handle device, uacpi_size offset, uacpi_u##width* value) { \
         *value = pci_read##width(device, offset); \
@@ -120,16 +115,6 @@ void uacpi_kernel_pci_device_close(uacpi_handle handle) {
         pci_write##width(device, offset, value); \
         return UACPI_STATUS_OK; \
     }
-#else
-#define PCI_READ(width) \
-    uacpi_status uacpi_kernel_pci_read##width(uacpi_handle device, uacpi_size offset, uacpi_u##width* value) { \
-        return UACPI_STATUS_UNIMPLEMENTED; \
-    }
-#define PCI_WRITE(width) \
-    uacpi_status uacpi_kernel_pci_write##width(uacpi_handle device, uacpi_size offset, uacpi_u##width value) { \
-        return UACPI_STATUS_UNIMPLEMENTED; \
-    }
-#endif
 
 PCI_READ(8)
 PCI_READ(16)

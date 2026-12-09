@@ -32,10 +32,10 @@ loader_kernel = custom_target(
     ],
 )
 
-if kconfig.get('CONFIG_BOOT_EFISTUB', 'n') == 'y'
+if get_option('efistub').allowed()
     subdir('efi')
 endif
 
-if kconfig.get('CONFIG_BOOT_LIMINE', 'n') == 'y'
+if get_option('limine').allowed()
     subdir('limine')
 endif

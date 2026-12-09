@@ -34,19 +34,16 @@ cfg.set_quoted('ZINNIA_VERSION', meson.project_version())
 cfg.set_quoted('ZINNIA_ARCH', target_machine.cpu_family())
 cfg.set_quoted('ZINNIA_COMPILER_ID', c_compiler.get_id() + ' ' + c_compiler.version())
 cfg.set_quoted('ZINNIA_LINKER_ID', c_compiler.get_linker_id())
+cfg.set_quoted('CONFIG_KERNEL_FLAVOR', get_option('kernel_flavor'))
 
-# Parse kernel config
-kv = import('keyval')
-kconfig = kv.load(get_option('config_path'))
-foreach k, v : kconfig
-    if v == 'y'
-        cfg.set10(k, true)
-    elif v == 'n'
-        cfg.set10(k, false)
-    else
-        cfg.set(k, v)
-    endif
-endforeach
+ktest = get_option('ktest').require(
+    target_machine.cpu_family() == 'x86_64',
+    error_message: 'ktest is only supported on x86_64',
+).require(
+    get_option('efistub').allowed(),
+    error_message: 'ktest needs the EFI stub',
+).allowed()
+cfg.set10('CONFIG_KTEST', ktest)
 
 uapi_includes = include_directories('include')
 
@@ -54,8 +51,7 @@ subdir('kernel')
 
 # Print a summary
 summary(mod_summary, section: 'Driver configuration')
-summary(kconfig, bool_yn: true, section: 'Kernel configuration')
 
-if kconfig.get('CONFIG_KTEST', 'n') == 'y'
+if ktest
     subdir('tests')
 endif

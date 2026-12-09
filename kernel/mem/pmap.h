@@ -7,7 +7,6 @@
 #include <core/utils.h>
 #include <mem/alloc.h>
 #include <sync/spin.h>
-#include <config.h>
 
 struct percpu;
 
@@ -69,13 +68,11 @@ static inline void pte_flush_all() {
     arch_pte_flush_all();
 }
 
-#if CONFIG_HAVE_TLB_SHOOTDOWN_IPI
 void pmap_shootdown_handle();
 
 static inline void pte_shootdown_kick(struct percpu* cpu) {
     arch_pte_shootdown_kick(cpu);
 }
-#endif
 
 static inline pte_t pte_build(phys_t addr, enum pte_flags flags, enum cache_mode cache) {
     return arch_pte_build(addr, flags, cache);

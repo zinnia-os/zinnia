@@ -3,6 +3,7 @@
 #include <boot/limine/limine.h>
 #include <boot/loader/loader.h>
 #include <core/compiler.h>
+#include <config.h>
 #include <string.h>
 
 [[__used, __section(".limine_requests_start")]]
@@ -28,7 +29,9 @@ LIMINE_REQUEST(executable_file_request, LIMINE_EXECUTABLE_FILE_REQUEST_ID, 0);
 LIMINE_REQUEST(framebuffer_request, LIMINE_FRAMEBUFFER_REQUEST_ID, 1);
 LIMINE_REQUEST(module_request, LIMINE_MODULE_REQUEST_ID, 0);
 LIMINE_REQUEST(dtb_request, LIMINE_DTB_REQUEST_ID, 0);
+#if CONFIG_HAVE_ACPI
 LIMINE_REQUEST(rsdp_request, LIMINE_RSDP_REQUEST_ID, 0);
+#endif
 
 static uint64_t hhdm_offset;
 static const struct limine_memmap_entry* pool;
@@ -164,8 +167,10 @@ static bool load() {
     }
 
     find_framebuffer(&kernel.info->fb);
+#if CONFIG_HAVE_ACPI
     if (rsdp_request.response)
         kernel.info->rsdp = to_phys(rsdp_request.response->address);
+#endif
     if (dtb_request.response && dtb_request.response->dtb_ptr)
         kernel.info->dtb = to_phys(dtb_request.response->dtb_ptr);
 

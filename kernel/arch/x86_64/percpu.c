@@ -12,7 +12,6 @@
 #include <core/initgraph.h>
 #include <core/percpu.h>
 #include <core/print.h>
-#include <config.h>
 #include <stddef.h>
 
 void arch_percpu_bsp_init() {
@@ -129,9 +128,7 @@ void x86_64_cpu_setup(struct percpu* cpu) {
 }
 
 void arch_percpu_init() {
-#if CONFIG_TSC
     tsc_init();
-#endif
 
     // Init the BSP.
     x86_64_cpu_setup(&percpu_bsp);

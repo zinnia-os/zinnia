@@ -96,9 +96,7 @@ static void acpi_namespace_init(struct boot_info*) {
 }
 INIT_TASK(acpi_namespace_stage, "dev.acpi.namespace", acpi_namespace_init);
 INIT_DEPENDS(acpi_namespace_stage, acpi_stage, workqueue_stage);
-#if CONFIG_PCI
 INIT_DEPENDS(acpi_namespace_stage, pci_stage);
-#endif
 
 bool acpi_namespace_ready() {
     return namespace_done;

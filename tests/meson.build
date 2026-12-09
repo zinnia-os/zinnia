@@ -1,15 +1,5 @@
 fs = import('fs')
 
-assert(
-    kconfig.get('CONFIG_BOOT_EFISTUB', 'n') == 'y',
-    'CONFIG_KTEST depends on CONFIG_BOOT_EFISTUB',
-)
-
-assert(
-    target_machine.cpu_family() == 'x86_64',
-    'CONFIG_KTEST is only supported on x86_64',
-)
-
 # Userspace tests.
 utest_init = executable(
     'init',
@@ -67,7 +57,7 @@ if ovmf == ''
         endif
     endforeach
 endif
-assert(ovmf != '', 'CONFIG_KTEST needs an OVMF image, set it with -Dovmf=')
+assert(ovmf != '', 'ktest needs an OVMF image, set it with -Dovmf=')
 
 qemu = [
     find_program('qemu-system-x86_64'),

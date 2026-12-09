@@ -32,7 +32,7 @@
 #include <zinnia/time.h>
 #include <zinnia/unistd.h>
 #include <zinnia/utsname.h>
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
 #include <dev/acpi/acpi.h>
 #endif
 
@@ -597,7 +597,7 @@ struct syscall_ret sys_reboot(uint32_t magic, uint32_t cmd) {
         log_warn("reboot: RB_ENABLE_CAD is unimplemented\n");
         return ret;
     case __RB_AUTOBOOT:
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
         ret.error = acpi_reboot();
         return ret;
 #else
@@ -605,7 +605,7 @@ struct syscall_ret sys_reboot(uint32_t magic, uint32_t cmd) {
         return ret;
 #endif
     case __RB_POWER_OFF:
-#if CONFIG_ACPI
+#if CONFIG_HAVE_ACPI
         ret.error = acpi_power_off();
         return ret;
 #else

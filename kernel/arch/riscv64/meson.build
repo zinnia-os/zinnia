@@ -5,6 +5,7 @@ kernel_c_args += [
 ]
 
 kernel_sources += files(
+    'acpi.c',
     'start.c',
     'stubs.c',
     'sbi.c',
@@ -15,7 +16,3 @@ kernel_sources += files(
     'timer.c',
     'usercopy.c',
 )
-
-if kconfig.get('CONFIG_ACPI', 'n') == 'y'
-    kernel_sources += files('acpi.c')
-endif
