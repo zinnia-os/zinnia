@@ -1043,8 +1043,8 @@ pub fn fchmod(fd: i32, mode: mode_t) -> EResult<()> {
     let proc = Scheduler::get_current().get_process();
 
     let file = proc.open_files.lock().get_fd(fd).ok_or(Errno::EBADF)?.file;
-    file.inode.chmod(Mode::from_bits_truncate(mode));
-    Ok(())
+    file.inode
+        .chmod(Mode::from_bits_truncate(mode), &proc.identity.lock())
 }
 
 #[wrap_syscall]
@@ -1148,8 +1148,8 @@ pub fn fchmodat(fd: i32, path: VirtAddr, mode: mode_t, flags: usize) -> EResult<
             files.get_fd(fd).ok_or(Errno::EBADF)?.file.inode.clone()
         };
 
-        inode.chmod(Mode::from_bits_truncate(mode));
-        return Ok(());
+        drop(files);
+        return inode.chmod(Mode::from_bits_truncate(mode), &proc.identity.lock());
     }
 
     let parent = if fd == AT_FDCWD as _ {
@@ -1182,12 +1182,13 @@ pub fn fchmodat(fd: i32, path: VirtAddr, mode: mode_t, flags: usize) -> EResult<
             },
     )?;
     let inode = node.entry.get_inode().ok_or(Errno::EINVAL)?;
-    inode.chmod(Mode::from_bits_truncate(mode));
-    Ok(())
+    inode.chmod(Mode::from_bits_truncate(mode), &identity)
 }
 
 #[wrap_syscall]
 pub fn fchownat(fd: i32, path: VirtAddr, uid: u32, gid: u32, flags: usize) -> EResult<()> {
+    let to_id = |id: u32| (id != u32::MAX).then_some(id);
+
     if path == VirtAddr::null() {
         return Err(Errno::EINVAL);
     }
@@ -1212,8 +1213,8 @@ pub fn fchownat(fd: i32, path: VirtAddr, uid: u32, gid: u32, flags: usize) -> ER
             files.get_fd(fd).ok_or(Errno::EBADF)?.file.inode.clone()
         };
 
-        inode.chown(uid, gid);
-        return Ok(());
+        drop(files);
+        return inode.chown(to_id(uid), to_id(gid), &proc.identity.lock());
     }
 
     let parent = if fd == AT_FDCWD as _ {
@@ -1246,37 +1247,25 @@ pub fn fchownat(fd: i32, path: VirtAddr, uid: u32, gid: u32, flags: usize) -> ER
             },
     )?;
     let inode = node.entry.get_inode().ok_or(Errno::EINVAL)?;
-    inode.chown(uid, gid);
-    Ok(())
+    inode.chown(to_id(uid), to_id(gid), &identity)
 }
 
 #[wrap_syscall]
 pub fn utimensat(fd: i32, path: VirtAddr, times: VirtAddr, flags: usize) -> EResult<()> {
     use crate::uapi::time::timespec;
-    // `tv_nsec` sentinels.
-    const UTIME_OMIT: isize = (1 << 30) - 2;
-    const UTIME_NOW: isize = (1 << 30) - 1;
 
     if flags & !((AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH) as usize) != 0 {
         return Err(Errno::EINVAL);
     }
 
-    let now = timespec::from_duration(clock::realtime().unwrap_or(Duration::ZERO));
-
-    // Resolve the requested atime/mtime.
-    let (atime, mtime) = if times == VirtAddr::null() {
-        (Some(now), Some(now))
+    let times = if times == VirtAddr::null() {
+        None
     } else {
         let mut ts = [timespec::default(); 2];
         UserPtr::<timespec>::new(times)
             .read_slice(&mut ts)
             .ok_or(Errno::EFAULT)?;
-        let resolve = |t: timespec| match t.tv_nsec {
-            UTIME_OMIT => None,
-            UTIME_NOW => Some(now),
-            _ => Some(t),
-        };
-        (resolve(ts[0]), resolve(ts[1]))
+        Some(ts)
     };
 
     let path_buf = if path == VirtAddr::null() {
@@ -1290,6 +1279,7 @@ pub fn utimensat(fd: i32, path: VirtAddr, times: VirtAddr, flags: usize) -> ERes
     };
 
     let proc = Scheduler::get_current().get_process();
+    let identity = proc.identity.lock().clone();
     let files = proc.open_files.lock();
 
     let inode = if on_fd {
@@ -1319,7 +1309,6 @@ pub fn utimensat(fd: i32, path: VirtAddr, times: VirtAddr, flags: usize) -> ERes
         };
 
         let root = proc.root_dir.lock().clone();
-        let identity = proc.identity.lock().clone();
         drop(files);
 
         let node = PathNode::lookup(
@@ -1337,8 +1326,7 @@ pub fn utimensat(fd: i32, path: VirtAddr, times: VirtAddr, flags: usize) -> ERes
         node.entry.get_inode().ok_or(Errno::EINVAL)?
     };
 
-    inode.update_time(mtime, atime, Some(now));
-    Ok(())
+    inode.utimens(times, &identity)
 }
 
 #[wrap_syscall]

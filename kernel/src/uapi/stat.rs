@@ -26,6 +26,9 @@ pub const S_IREAD: u32 = S_IRUSR;
 pub const S_IWRITE: u32 = S_IWUSR;
 pub const S_IEXEC: u32 = S_IXUSR;
 
+pub const UTIME_NOW: isize = (1 << 30) - 1;
+pub const UTIME_OMIT: isize = (1 << 30) - 2;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct stat {

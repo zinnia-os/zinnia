@@ -62,10 +62,7 @@ impl INode {
     /// Checks if the node can be accessed with the given identity.
     /// Returns [`Errno::EACCES`] if an access is not allowed.
     pub fn try_access(&self, ident: &Identity, access: AccessFlags, use_real: bool) -> EResult<()> {
-        let mount_flags = self
-            .sb
-            .as_ref()
-            .map_or(MountFlags::empty(), |sb| sb.flags());
+        let mount_flags = self.mount_flags();
         let is_regular = matches!(self.node_ops, NodeOps::Regular(_));
         let is_directory = matches!(self.node_ops, NodeOps::Directory(_));
         let is_symlink = matches!(self.node_ops, NodeOps::SymbolicLink(_));
@@ -165,16 +162,123 @@ impl INode {
         }
     }
 
+    fn mount_flags(&self) -> MountFlags {
+        self.sb
+            .as_ref()
+            .map_or(MountFlags::empty(), |sb| sb.flags())
+    }
+
+    fn is_owner(&self, ident: &Identity) -> bool {
+        ident.is_effective_superuser() || ident.effective_user_id == *self.uid.lock()
+    }
+
     /// Changes permissions on this `node`.
-    pub fn chmod(&self, mode: Mode) {
-        let mut m = self.mode.lock();
-        *m = mode;
+    pub fn chmod(&self, mut mode: Mode, ident: &Identity) -> EResult<()> {
+        if self.mount_flags().contains(MountFlags::ReadOnly) {
+            return Err(Errno::EROFS);
+        }
+        if !self.is_owner(ident) {
+            return Err(Errno::EPERM);
+        }
+
+        if !ident.is_effective_superuser()
+            && matches!(self.node_ops, NodeOps::Regular(_))
+            && !ident.in_group(*self.gid.lock(), false)
+        {
+            mode.remove(Mode::SetGroupId);
+        }
+
+        *self.mode.lock() = mode;
+        *self.ctime.lock() = timespec::now();
+        Ok(())
     }
 
     /// Changes ownership on this `node`.
-    pub fn chown(&self, uid: uapi::uid_t, gid: uapi::gid_t) {
-        *self.uid.lock() = uid;
-        *self.gid.lock() = gid;
+    pub fn chown(
+        &self,
+        uid: Option<uapi::uid_t>,
+        gid: Option<uapi::gid_t>,
+        ident: &Identity,
+    ) -> EResult<()> {
+        if self.mount_flags().contains(MountFlags::ReadOnly) {
+            return Err(Errno::EROFS);
+        }
+
+        if !ident.is_effective_superuser() {
+            let owner = *self.uid.lock();
+            let group = *self.gid.lock();
+            let uid_ok = uid.is_none_or(|uid| uid == owner);
+            let gid_ok = gid.is_none_or(|gid| gid == group || ident.in_group(gid, false));
+            if ident.effective_user_id != owner || !uid_ok || !gid_ok {
+                return Err(Errno::EPERM);
+            }
+        }
+
+        if uid.is_none() && gid.is_none() {
+            return Ok(());
+        }
+
+        if let Some(uid) = uid {
+            *self.uid.lock() = uid;
+        }
+        if let Some(gid) = gid {
+            *self.gid.lock() = gid;
+        }
+
+        let mut mode = self.mode.lock();
+        if !ident.is_effective_superuser()
+            && matches!(self.node_ops, NodeOps::Regular(_))
+            && mode.intersects(Mode::UserExec | Mode::GroupExec | Mode::OtherExec)
+        {
+            mode.remove(Mode::SetUserId | Mode::SetGroupId);
+        }
+        drop(mode);
+
+        *self.ctime.lock() = timespec::now();
+        Ok(())
+    }
+
+    /// Changes the access and modification times of this `node`.
+    /// If `times` is [`None`], both are set to the current time.
+    pub fn utimens(&self, times: Option<[timespec; 2]>, ident: &Identity) -> EResult<()> {
+        let now = timespec::now();
+        let times = times.unwrap_or(
+            [timespec {
+                tv_sec: 0,
+                tv_nsec: UTIME_NOW,
+            }; 2],
+        );
+
+        let is_valid = |t: &timespec| {
+            matches!(t.tv_nsec, UTIME_NOW | UTIME_OMIT) || (0..1_000_000_000).contains(&t.tv_nsec)
+        };
+        if !times.iter().all(is_valid) {
+            return Err(Errno::EINVAL);
+        }
+        if times.iter().all(|t| t.tv_nsec == UTIME_OMIT) {
+            return Ok(());
+        }
+        if self.mount_flags().contains(MountFlags::ReadOnly) {
+            return Err(Errno::EROFS);
+        }
+
+        if !self.is_owner(ident) {
+            let only_now = times
+                .iter()
+                .all(|t| matches!(t.tv_nsec, UTIME_NOW | UTIME_OMIT));
+            if !only_now {
+                return Err(Errno::EPERM);
+            }
+            self.try_access(ident, AccessFlags::Write, false)?;
+        }
+
+        let resolve = |t: timespec| match t.tv_nsec {
+            UTIME_OMIT => None,
+            UTIME_NOW => Some(now),
+            _ => Some(t),
+        };
+        self.update_time(resolve(times[1]), resolve(times[0]), Some(now));
+        Ok(())
     }
 
     pub fn file_ops(&self) -> Arc<dyn FileOps> {
