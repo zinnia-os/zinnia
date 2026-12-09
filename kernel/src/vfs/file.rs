@@ -76,7 +76,7 @@ pub enum FilePosition {
 #[derive(Debug)]
 pub enum SeekAnchor {
     /// Seek relative to the start of the file.
-    Start(u64),
+    Start(i64),
     /// Seek relative to the current cursor position.
     Current(i64),
     /// Seek relative to the end of the file.
@@ -621,8 +621,9 @@ impl File {
         match self.inode.node_ops {
             NodeOps::CharacterDevice(_) if self.ops.seekable() => {
                 return match offset {
-                    SeekAnchor::Start(x) => Ok(x),
-                    SeekAnchor::Current(x) | SeekAnchor::End(x) => Ok(x.max(0) as u64),
+                    SeekAnchor::Start(x) | SeekAnchor::Current(x) | SeekAnchor::End(x) => {
+                        Ok(x.max(0) as u64)
+                    }
                 };
             }
             NodeOps::CharacterDevice(_)
@@ -641,29 +642,22 @@ impl File {
             }
         };
 
-        match offset {
-            SeekAnchor::Start(x) => {
-                *position = x;
-                Ok(x)
-            }
-            SeekAnchor::Current(x) => {
-                let new = position.checked_add_signed(x).ok_or(Errno::EOVERFLOW)?;
-                *position = new;
-                Ok(new)
-            }
-            SeekAnchor::End(x) => {
-                let size = self.inode.size.lock();
+        let (base, offset) = match offset {
+            SeekAnchor::Start(x) => (0, x),
+            SeekAnchor::Current(x) => (*position, x),
+            SeekAnchor::End(x) => (*self.inode.size.lock() as u64, x),
+        };
 
-                let new = if x.is_negative() {
-                    size.checked_add_signed(x as _).ok_or(Errno::EINVAL)?
-                } else {
-                    size.checked_add_signed(x as _).ok_or(Errno::EOVERFLOW)?
-                };
-
-                *position = new as _;
-                Ok(new as _)
-            }
+        let new = i64::try_from(base)
+            .ok()
+            .and_then(|base| base.checked_add(offset))
+            .ok_or(Errno::EOVERFLOW)?;
+        if new < 0 {
+            return Err(Errno::EINVAL);
         }
+
+        *position = new as u64;
+        Ok(new as u64)
     }
 
     pub fn mmap(
