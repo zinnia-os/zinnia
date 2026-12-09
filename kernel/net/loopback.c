@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <core/assert.h>
+#include <core/init.h>
+#include <core/initgraph.h>
 #include <net/net.h>
 #include <net/private.h>
 #include <string.h>
@@ -17,7 +19,8 @@ static const struct netif_ops loopback_ops = {
     .send = loopback_send,
 };
 
-void loopback_init() {
+[[__init]]
+static void loopback_stage_init(struct boot_info*) {
     struct netif* netif;
     errno_t status = netif_alloc(&loopback_ops, nullptr, nullptr, &netif);
     assert(status == 0, "Unable to allocate the loopback interface (%i)", status);
@@ -28,3 +31,6 @@ void loopback_init() {
     netif_register(netif);
     loopback_netif = netif;
 }
+
+INIT_TASK(loopback_stage, "net.loopback", loopback_stage_init);
+INIT_DEPENDS(loopback_stage, net_stage);

@@ -19,5 +19,3 @@ extern struct netif* loopback_netif;
 
 void ether_input(struct netif* netif, struct netbuf* nb);
 errno_t ether_output(struct netif* netif, const struct mac_addr* dst, struct netbuf* nb);
-
-void loopback_init();

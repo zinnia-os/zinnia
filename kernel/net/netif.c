@@ -139,8 +139,6 @@ errno_t netif_output(struct netif* netif, struct netbuf* nb) {
 static void net_stage_init(struct boot_info* info) {
     errno_t status = workqueue_create("knet", SCHED_PRIO_WORK_HIGH, &net_wq);
     assert(status == 0, "Unable to create the network workqueue (%i)", status);
-
-    loopback_init();
 }
 
 INIT_TASK(net_stage, "net", net_stage_init);
