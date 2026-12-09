@@ -375,6 +375,7 @@ impl Process {
                 exec_path,
                 argv,
                 envp,
+                depth: 0,
             };
 
             let format = vfs::exec::identify(&file).ok_or(Errno::ENOEXEC)?;

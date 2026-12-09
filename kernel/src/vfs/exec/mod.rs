@@ -31,6 +31,8 @@ pub struct ExecInfo {
     pub argv: Vec<Vec<u8>>,
     /// Environment variables.
     pub envp: Vec<Vec<u8>>,
+    /// How many interpreters this execve call has currently.
+    pub depth: usize,
 }
 
 /// An executable format.

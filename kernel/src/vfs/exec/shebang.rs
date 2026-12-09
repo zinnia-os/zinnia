@@ -6,6 +6,8 @@ use crate::{
 };
 use alloc::{sync::Arc, vec::Vec};
 
+const SHEBANG_MAX_DEPTH: usize = 4;
+
 #[derive(Debug)]
 struct ShebangFormat;
 
@@ -29,14 +31,16 @@ impl ExecFormat for ShebangFormat {
     }
 
     fn load(&self, proc: &Arc<Process>, info: &mut super::ExecInfo) -> EResult<Task> {
-        let mut interp = vec![];
-        for i in 0..(PATH_MAX as _) {
-            let mut buf = [0u8];
-            info.executable.pread_kernel(&mut buf, i + 2)?; // Skip the #!
-            if buf[0] == b'\n' {
-                break;
-            }
-            interp.push(buf[0]);
+        if info.depth >= SHEBANG_MAX_DEPTH {
+            return Err(Errno::ELOOP);
+        }
+        info.depth += 1;
+
+        let mut interp = vec![0u8; PATH_MAX];
+        let len = info.executable.pread_kernel(&mut interp, 2)? as usize; // Skip the #!
+        interp.truncate(len);
+        if let Some(end) = interp.iter().position(|&c| c == b'\n' || c == 0) {
+            interp.truncate(end);
         }
 
         // Parse the shebang command line.
