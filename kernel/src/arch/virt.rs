@@ -72,6 +72,17 @@ pub fn is_user_addr(addr: VirtAddr) -> bool {
     internal::virt::is_user_addr(addr)
 }
 
+pub fn is_user_range(addr: VirtAddr, len: usize) -> bool {
+    if len == 0 {
+        return is_user_addr(addr);
+    }
+
+    match addr.value().checked_add(len - 1) {
+        Some(last) => is_user_addr(addr) && is_user_addr(VirtAddr::new(last)),
+        None => false,
+    }
+}
+
 /// Enables or disables access of user memory.
 /// # Safety
 /// Leaving user accesses enabled is an error. This function should not be used directly.
@@ -86,6 +97,9 @@ pub unsafe fn set_user_access(state: bool) {
 pub fn copy_from_user(dest: &mut [u8], src: VirtAddr) -> bool {
     if dest.is_empty() {
         return true;
+    }
+    if !is_user_range(src, dest.len()) {
+        return false;
     }
     let task = Scheduler::get_current();
     let ptr = task.uar.as_ptr();
@@ -105,6 +119,9 @@ pub fn copy_to_user(dest: VirtAddr, src: &[u8]) -> bool {
     if src.is_empty() {
         return true;
     }
+    if !is_user_range(dest, src.len()) {
+        return false;
+    }
     let task = Scheduler::get_current();
     let ptr = task.uar.as_ptr();
     unsafe {
@@ -120,6 +137,9 @@ pub fn copy_to_user(dest: VirtAddr, src: &[u8]) -> bool {
 pub fn cstr_len_user(src: VirtAddr, max_len: usize) -> Option<usize> {
     if max_len == 0 {
         return Some(0);
+    }
+    if !is_user_addr(src) {
+        return None;
     }
     let task = Scheduler::get_current();
     let ptr = task.uar.as_ptr();

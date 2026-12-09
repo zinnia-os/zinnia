@@ -1,4 +1,5 @@
 use crate::{
+    arch,
     memory::{VirtAddr, virt::VmFlags},
     posix::errno::{EResult, Errno},
     sched::Scheduler,
@@ -46,6 +47,10 @@ pub fn mmap(
     };
     let len = NonZeroUsize::new(length).ok_or(Errno::EINVAL)?;
 
+    if flags.contains(MmapFlags::Fixed) && !arch::virt::is_user_range(addr, len.get()) {
+        return Err(Errno::EINVAL);
+    }
+
     let mut space = task.address_space.lock();
     let addr = if flags.contains(MmapFlags::Fixed) {
         addr
@@ -79,6 +84,10 @@ pub fn mprotect(addr: VirtAddr, size: usize, prot: u32) -> EResult<usize> {
 
     let task = Scheduler::get_current();
     let size = NonZeroUsize::new(size).ok_or(Errno::EINVAL)?;
+    if !arch::virt::is_user_range(addr, size.get()) {
+        return Err(Errno::EINVAL);
+    }
+
     let table = {
         let mut space = task.address_space.lock();
         space.protect(addr, size, vm_prot)?;
@@ -93,6 +102,10 @@ pub fn mprotect(addr: VirtAddr, size: usize, prot: u32) -> EResult<usize> {
 pub fn munmap(addr: VirtAddr, size: usize) -> EResult<usize> {
     let task = Scheduler::get_current();
     let size = NonZeroUsize::new(size).ok_or(Errno::EINVAL)?;
+    if !arch::virt::is_user_range(addr, size.get()) {
+        return Err(Errno::EINVAL);
+    }
+
     let table = {
         let mut space = task.address_space.lock();
         space.unmap(addr, size)?;
@@ -120,6 +133,10 @@ pub fn msync(addr: VirtAddr, size: usize, flags: i32) -> EResult<usize> {
 
     let task = Scheduler::get_current();
     let size = NonZeroUsize::new(size).ok_or(Errno::EINVAL)?;
+    if !arch::virt::is_user_range(addr, size.get()) {
+        return Err(Errno::EINVAL);
+    }
+
     let table = {
         let space = task.address_space.lock();
         space.sync_dirty_range(addr, size)?;

@@ -22,7 +22,7 @@ impl<'a> IovecIter<'a> {
     pub fn new(iovecs: &'a [iovec]) -> EResult<Self> {
         // Check if all addresses are in user memory.
         for i in iovecs {
-            if i.len != 0 && !arch::virt::is_user_addr(i.base + VirtAddr::new(i.len)) {
+            if i.len != 0 && !arch::virt::is_user_range(i.base, i.len) {
                 return Err(Errno::EFAULT);
             }
         }

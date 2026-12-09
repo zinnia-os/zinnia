@@ -242,7 +242,12 @@ pub(in crate::arch) fn archctl(cmd: usize, arg: usize) -> EResult<usize> {
     const SET_FS_BASE: usize = uapi::archctl::SET_FSBASE as _;
 
     match cmd {
-        SET_FS_BASE => unsafe { wrmsr(MSR_FS_BASE, arg as u64) },
+        SET_FS_BASE => {
+            if !super::virt::is_user_addr(arg.into()) {
+                return Err(Errno::EINVAL);
+            }
+            unsafe { wrmsr(MSR_FS_BASE, arg as u64) }
+        }
         _ => return Err(Errno::ENOSYS),
     }
 
