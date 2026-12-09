@@ -2,7 +2,7 @@ use super::inode::INode;
 use crate::{
     posix::errno::{EResult, Errno},
     process::Identity,
-    uapi::limits::PATH_MAX,
+    uapi::limits::{NAME_MAX, PATH_MAX},
     util::mutex::spin::SpinMutex,
     vfs::{
         fs::Mount,
@@ -55,15 +55,9 @@ impl Entry {
     }
 
     pub fn get_inode(&self) -> Option<Arc<INode>> {
-        let mut lock = self.inode.lock();
-        match &*lock {
+        match &*self.inode.lock() {
             EntryState::Present(inode) => Some(inode.clone()),
-            EntryState::NotPresent => None,
-            EntryState::NotCached => {
-                // Do lookup if it wasn't cached already.
-                *lock = EntryState::NotPresent;
-                todo!("Lookup inode and cache")
-            }
+            EntryState::NotPresent | EntryState::NotCached => None,
         }
     }
 
@@ -134,6 +128,9 @@ impl PathNode {
             if unlikely(component.contains(&0)) {
                 return Err(Errno::EILSEQ);
             }
+            if component.len() > NAME_MAX {
+                return Err(Errno::ENAMETOOLONG);
+            }
 
             current_node =
                 current_node.resolve_symlink(root.clone(), identity, flags, symlink_depth)?;
@@ -145,7 +142,7 @@ impl PathNode {
                 return Err(Errno::ENOTDIR);
             };
 
-            current_node.entry.get_inode().unwrap().try_access(
+            inode.try_access(
                 identity,
                 AccessFlags::Exec,
                 flags.contains(LookupFlags::UseRealId),
@@ -175,9 +172,7 @@ impl PathNode {
         let entry = crossed.entry.clone();
 
         // A lookup only makes sense on directories.
-        let parent = entry
-            .get_inode()
-            .expect("This directory didn't contain an inode");
+        let parent = entry.get_inode().ok_or(Errno::ENOENT)?;
         let NodeOps::Directory(x) = &parent.node_ops else {
             return Err(Errno::ENOTDIR);
         };
@@ -225,12 +220,14 @@ impl PathNode {
         }
 
         // Insert the new entry as a child.
-        entry
+        let child_entry = entry
             .children
             .lock()
-            .insert(name.to_vec(), child.entry.clone());
+            .entry(name.to_vec())
+            .or_insert(child.entry)
+            .clone();
 
-        return Self::cross_mounts(child.mount, child.entry);
+        return Self::cross_mounts(child.mount, child_entry);
     }
 
     /// If `entry` is a mount point, cross into the topmost mounted filesystem's root.
@@ -305,10 +302,11 @@ impl PathNode {
 
             let name = &entry.name;
             if !name.is_empty() {
-                cursor -= name.len();
-                buffer[cursor..cursor + name.len()].copy_from_slice(name);
-                cursor -= 1;
+                cursor = cursor
+                    .checked_sub(name.len() + 1)
+                    .ok_or(Errno::ENAMETOOLONG)?;
                 buffer[cursor] = b'/';
+                buffer[cursor + 1..cursor + 1 + name.len()].copy_from_slice(name);
             }
 
             entry = entry.parent.clone().ok_or(Errno::ENOENT)?;

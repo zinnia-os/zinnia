@@ -331,18 +331,12 @@ impl File {
 
                 match &parent.node_ops {
                     NodeOps::Directory(x) => {
-                        x.create(&parent, file_path.entry.clone(), mode, identity)?;
-                        file_path
-                            .lookup_parent()?
-                            .entry
-                            .children
-                            .lock()
-                            .insert(file_path.entry.name.clone(), file_path.entry.clone())
+                        x.create(&parent, file_path.entry.clone(), mode, identity)?
                     }
                     _ => return Err(Errno::ENOTDIR),
                 };
 
-                let file_node = file_path.entry.get_inode().unwrap();
+                let file_node = file_path.entry.get_inode().ok_or(Errno::ENOENT)?;
                 Self::do_open_inode(&root, file_path, &file_node, flags, identity, true)
             }
         }
