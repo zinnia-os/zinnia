@@ -34,6 +34,7 @@ impl FileSystem for TmpFs {
     fn mount(&self, flags: MountFlags, _: UserPtr<()>) -> EResult<Arc<Mount>> {
         let super_block = Arc::try_new(TmpSuper {
             inode_counter: AtomicUsize::new(0),
+            flags,
         })?;
 
         let dir = Arc::new(TmpDir);
@@ -54,6 +55,7 @@ impl FileSystem for TmpFs {
 #[derive(Debug)]
 struct TmpSuper {
     inode_counter: AtomicUsize,
+    flags: MountFlags,
 }
 
 impl TmpSuper {
@@ -75,6 +77,10 @@ impl TmpSuper {
 }
 
 impl SuperBlock for TmpSuper {
+    fn flags(&self) -> MountFlags {
+        self.flags
+    }
+
     fn sync(self: Arc<Self>) -> EResult<()> {
         // This is a no-op.
         Ok(())

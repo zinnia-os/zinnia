@@ -11,7 +11,7 @@ use crate::{
     vfs::{
         cache::{LookupFlags, PathNode},
         fs::anonfs,
-        inode::{Mode, NodeOps},
+        inode::{AccessFlags, Mode, NodeOps},
     },
 };
 use alloc::{sync::Arc, vec::Vec};
@@ -318,7 +318,7 @@ impl File {
 
         let file_path = PathNode::lookup(root.clone(), cwd, path, identity, lookup_flags)?;
         match file_path.entry.get_inode() {
-            Some(x) => Self::do_open_inode(&root, file_path, &x, flags, identity),
+            Some(x) => Self::do_open_inode(&root, file_path, &x, flags, identity, false),
             None => {
                 // If the lookup was successful, we expect that the entry is positive.
                 if !flags.contains(OpenFlags::Create) {
@@ -331,7 +331,7 @@ impl File {
                     .and_then(|p| p.entry.get_inode().ok_or(Errno::ENOENT))
                     .expect("Entry should always have a parent");
 
-                parent.try_access(identity, flags, false)?;
+                parent.try_access(identity, AccessFlags::Write | AccessFlags::Exec, false)?;
 
                 match &parent.node_ops {
                     NodeOps::Directory(x) => {
@@ -347,7 +347,7 @@ impl File {
                 };
 
                 let file_node = file_path.entry.get_inode().unwrap();
-                Self::do_open_inode(&root, file_path, &file_node, flags, identity)
+                Self::do_open_inode(&root, file_path, &file_node, flags, identity, true)
             }
         }
     }
@@ -382,12 +382,28 @@ impl File {
         Self::open_with_anon_inode(inode, ops, flags)
     }
 
+    fn open_access(flags: OpenFlags) -> AccessFlags {
+        if flags.contains(OpenFlags::Executable) {
+            return AccessFlags::empty();
+        }
+
+        let mut access = AccessFlags::empty();
+        if flags.contains(OpenFlags::Read) {
+            access |= AccessFlags::Read;
+        }
+        if flags.intersects(OpenFlags::Write | OpenFlags::Truncate) {
+            access |= AccessFlags::Write;
+        }
+        access
+    }
+
     fn do_open_inode(
         root: &PathNode,
         file_path: PathNode,
         inode: &Arc<INode>,
         flags: OpenFlags,
         identity: &Identity,
+        created: bool,
     ) -> EResult<Arc<Self>> {
         // If we want to open as a directory, make sure this is actually a directory.
         if flags.contains(OpenFlags::Directory) {
@@ -403,7 +419,10 @@ impl File {
             return Err(Errno::EISDIR);
         }
 
-        inode.try_access(identity, flags, false)?;
+        if !created {
+            inode.try_access(identity, Self::open_access(flags), false)?;
+        }
+
         let file = match &inode.node_ops {
             NodeOps::Regular(x) => {
                 if flags.contains(OpenFlags::Truncate) {

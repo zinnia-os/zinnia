@@ -1,4 +1,4 @@
-use super::SuperBlock;
+use super::{MountFlags, SuperBlock};
 use crate::{
     clock,
     posix::errno::EResult,
@@ -24,6 +24,10 @@ struct AnonSuper {
 }
 
 impl SuperBlock for AnonSuper {
+    fn flags(&self) -> MountFlags {
+        MountFlags::empty()
+    }
+
     fn sync(self: Arc<Self>) -> EResult<()> {
         // This is a no-op.
         Ok(())

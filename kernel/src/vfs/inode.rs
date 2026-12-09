@@ -1,9 +1,16 @@
-use super::fs::SuperBlock;
+use super::fs::{MountFlags, SuperBlock};
 use crate::{
     device::{Device, block::BlockDevice, net::Socket},
     posix::errno::{EResult, Errno},
     process::Identity,
-    uapi::{self, dirent::dirent, off_t, stat::*, time::timespec},
+    uapi::{
+        self,
+        access::{R_OK, W_OK, X_OK},
+        dirent::dirent,
+        off_t,
+        stat::*,
+        time::timespec,
+    },
     util::mutex::{Mutex, spin::SpinMutex},
     vfs::{
         Entry, PathNode,
@@ -54,23 +61,72 @@ impl INode {
 
     /// Checks if the node can be accessed with the given identity.
     /// Returns [`Errno::EACCES`] if an access is not allowed.
-    pub fn try_access(&self, ident: &Identity, flags: OpenFlags, use_real: bool) -> EResult<()> {
-        let _ = use_real; // TODO
-        let mode = self.mode.lock();
+    pub fn try_access(&self, ident: &Identity, access: AccessFlags, use_real: bool) -> EResult<()> {
+        let mount_flags = self
+            .sb
+            .as_ref()
+            .map_or(MountFlags::empty(), |sb| sb.flags());
+        let is_regular = matches!(self.node_ops, NodeOps::Regular(_));
+        let is_directory = matches!(self.node_ops, NodeOps::Directory(_));
+        let is_symlink = matches!(self.node_ops, NodeOps::SymbolicLink(_));
 
-        if ident.effective_user_id == 0 {
+        if access.contains(AccessFlags::Write)
+            && mount_flags.contains(MountFlags::ReadOnly)
+            && (is_regular || is_directory || is_symlink)
+        {
+            return Err(Errno::EROFS);
+        }
+        if access.contains(AccessFlags::Exec)
+            && mount_flags.contains(MountFlags::NoExec)
+            && is_regular
+        {
+            return Err(Errno::EACCES);
+        }
+
+        let mode = self.mode.lock().clone();
+        if ident.is_root(use_real) {
             // If this file is not able to be executed, always fail.
-            if flags.contains(OpenFlags::Executable)
-                && !mode.contains(Mode::UserExec | Mode::GroupExec | Mode::OtherExec)
-            {
+            let any_exec = mode.intersects(Mode::UserExec | Mode::GroupExec | Mode::OtherExec);
+            if access.contains(AccessFlags::Exec) && !is_directory && !any_exec {
                 return Err(Errno::EACCES);
             }
 
             return Ok(());
         }
 
-        // TODO: Implement UID handling for !root
-        return Ok(());
+        if !self.granted_access(ident, &mode, use_real).contains(access) {
+            return Err(Errno::EACCES);
+        }
+
+        Ok(())
+    }
+
+    fn granted_access(&self, ident: &Identity, mode: &Mode, use_real: bool) -> AccessFlags {
+        let uid = match use_real {
+            true => ident.user_id,
+            false => ident.effective_user_id,
+        };
+
+        let (read, write, exec) = if uid == *self.uid.lock() {
+            (Mode::UserRead, Mode::UserWrite, Mode::UserExec)
+        } else if ident.in_group(*self.gid.lock(), use_real) {
+            (Mode::GroupRead, Mode::GroupWrite, Mode::GroupExec)
+        } else {
+            (Mode::OtherRead, Mode::OtherWrite, Mode::OtherExec)
+        };
+
+        let mut granted = AccessFlags::empty();
+        granted.set(AccessFlags::Read, mode.contains(read));
+        granted.set(AccessFlags::Write, mode.contains(write));
+        granted.set(AccessFlags::Exec, mode.contains(exec));
+        granted
+    }
+
+    pub fn check_exec(&self, ident: &Identity) -> EResult<()> {
+        if !matches!(self.node_ops, NodeOps::Regular(_)) {
+            return Err(Errno::EACCES);
+        }
+        self.try_access(ident, AccessFlags::Exec, false)
     }
 
     pub fn len(&self) -> usize {
@@ -330,6 +386,13 @@ pub enum NodeType {
 }
 
 bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy)]
+    pub struct AccessFlags: u32 {
+        const Read = R_OK;
+        const Write = W_OK;
+        const Exec = X_OK;
+    }
+
     #[derive(Debug, Default, Clone)]
     pub struct Mode: u32 {
         const UserRead = S_IRUSR;

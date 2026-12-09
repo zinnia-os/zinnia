@@ -357,6 +357,8 @@ impl Process {
         argv: Vec<Vec<u8>>,
         envp: Vec<Vec<u8>>,
     ) -> EResult<()> {
+        file.inode.check_exec(&self.identity.lock())?;
+
         let current = Scheduler::get_current();
         let is_current_process = Arc::ptr_eq(&current.get_process(), &self);
         let old_threads;
@@ -635,6 +637,21 @@ impl Identity {
 
     pub const fn is_set_superuser(&self) -> bool {
         self.set_user_id == 0
+    }
+
+    pub const fn is_root(&self, use_real: bool) -> bool {
+        match use_real {
+            true => self.is_superuser(),
+            false => self.is_effective_superuser(),
+        }
+    }
+
+    pub fn in_group(&self, gid: uapi::gid_t, use_real: bool) -> bool {
+        let primary = match use_real {
+            true => self.group_id,
+            false => self.effective_group_id,
+        };
+        primary == gid || self.groups.contains(&gid)
     }
 }
 

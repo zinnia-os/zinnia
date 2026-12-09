@@ -69,6 +69,7 @@ impl ExecFormat for ShebangFormat {
                 Mode::empty(),
                 &identity,
             )?;
+            info.executable.inode.check_exec(&identity)?;
         }
 
         let format = super::identify(&info.executable).ok_or(Errno::ENOEXEC)?;

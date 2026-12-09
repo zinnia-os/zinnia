@@ -4,7 +4,10 @@ use crate::{
     process::Identity,
     uapi::limits::PATH_MAX,
     util::mutex::spin::SpinMutex,
-    vfs::{file::OpenFlags, fs::Mount, inode::NodeOps},
+    vfs::{
+        fs::Mount,
+        inode::{AccessFlags, NodeOps},
+    },
 };
 use alloc::{collections::btree_map::BTreeMap, string::String, sync::Arc, vec::Vec};
 use core::{fmt::Debug, hint::unlikely};
@@ -144,7 +147,7 @@ impl PathNode {
 
             current_node.entry.get_inode().unwrap().try_access(
                 identity,
-                OpenFlags::empty(),
+                AccessFlags::empty(),
                 flags.contains(LookupFlags::UseRealId),
             )?;
 

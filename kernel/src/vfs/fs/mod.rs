@@ -32,7 +32,7 @@ impl Mount {
 }
 
 bitflags::bitflags! {
-    #[derive(Debug, Clone)]
+    #[derive(Debug, Clone, Copy)]
     pub struct MountFlags: u32 {
         const ReadOnly = MNT_RDONLY;
         const NoSetUid = MNT_NOSUID;
@@ -57,6 +57,8 @@ pub trait FileSystem: Sync + Send {
 /// A super block is the control structure of a file system instance.
 /// It manages inodes.
 pub trait SuperBlock: Sync + Send + Any {
+    fn flags(&self) -> MountFlags;
+
     /// Synchronizes the entire file system.
     fn sync(self: Arc<Self>) -> EResult<()>;
 

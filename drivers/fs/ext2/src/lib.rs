@@ -54,7 +54,7 @@ impl FileSystem for Ext2Fs {
             _ => return Err(Errno::EINVAL)?,
         };
 
-        let sb = Ext2Super::read(dev.clone())?;
+        let sb = Ext2Super::read(dev.clone(), flags)?;
         let sb = Arc::new(sb);
 
         // Load the root inode.
@@ -79,6 +79,7 @@ pub struct Ext2Super {
     pub bgdt: Mutex<Vec<Ext2BlockGroupDesc>>,
     /// Cache of loaded VFS inodes, keyed by inode number.
     pub inode_cache: Mutex<BTreeMap<u32, Arc<INode>>>,
+    pub flags: MountFlags,
 }
 
 impl core::fmt::Debug for Ext2Super {
@@ -92,7 +93,7 @@ impl core::fmt::Debug for Ext2Super {
 
 impl Ext2Super {
     /// Read and validate the ext2 superblock from a block device.
-    pub fn read(device: Arc<dyn BlockDevice>) -> EResult<Self> {
+    pub fn read(device: Arc<dyn BlockDevice>, flags: MountFlags) -> EResult<Self> {
         let lba_size = device.get_lba_size();
         if lba_size == 0 {
             return Err(Errno::EINVAL);
@@ -197,6 +198,7 @@ impl Ext2Super {
                 bgdt: Mutex::new(bgdt),
                 inode_cache: Mutex::new(BTreeMap::new()),
                 raw: Mutex::new(raw),
+                flags,
             })
         }
     }
@@ -958,6 +960,10 @@ impl Ext2Super {
 }
 
 impl SuperBlock for Ext2Super {
+    fn flags(&self) -> MountFlags {
+        self.flags
+    }
+
     fn sync(self: Arc<Self>) -> EResult<()> {
         let cached: Vec<Arc<INode>> = self.inode_cache.lock().values().cloned().collect();
         for inode in cached {

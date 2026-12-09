@@ -6,9 +6,7 @@ use crate::{
     process::signal::SignalSet,
     sched::Scheduler,
     uapi::{
-        self,
-        access::{R_OK, W_OK, X_OK},
-        dev_t,
+        self, dev_t,
         dirent::dirent,
         epoll::{EPOLL_CTL_ADD, EPOLL_CTL_DEL, EPOLL_CTL_MOD, EPOLLEXCLUSIVE, epoll_event},
         fcntl::{O_CLOEXEC, *},
@@ -29,7 +27,7 @@ use crate::{
         eventfd::EventfdFile,
         file::{FileDescription, FileOps, OpenFlags, PollFlags, SeekAnchor},
         fs,
-        inode::{INode, MknodTarget, Mode, NodeOps},
+        inode::{AccessFlags, INode, MknodTarget, Mode, NodeOps},
         signalfd::SignalfdFile,
         timerfd::TimerfdFile,
     },
@@ -840,7 +838,7 @@ pub fn faccessat(fd: i32, path: UserCStr, amode: usize, flag: usize) -> EResult<
     }
 
     let path = path.as_vec(PATH_MAX).ok_or(Errno::EFAULT)?;
-    if amode & !((R_OK | W_OK | X_OK) as usize) != 0 {
+    if amode & !(AccessFlags::all().bits() as usize) != 0 {
         return Err(Errno::EINVAL);
     }
     if flag & !((AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH) as usize) != 0 {
@@ -903,16 +901,7 @@ pub fn faccessat(fd: i32, path: UserCStr, amode: usize, flag: usize) -> EResult<
         path_node.entry.get_inode().ok_or(Errno::ENOENT)?
     };
 
-    let mut access_flags = OpenFlags::empty();
-    if amode & (R_OK as usize) != 0 {
-        access_flags |= OpenFlags::Read;
-    }
-    if amode & (W_OK as usize) != 0 {
-        access_flags |= OpenFlags::Write;
-    }
-    if amode & (X_OK as usize) != 0 {
-        access_flags |= OpenFlags::Executable;
-    }
+    let access_flags = AccessFlags::from_bits_truncate(amode as u32);
     inode.try_access(
         &proc.identity.lock(),
         access_flags,
@@ -1014,7 +1003,7 @@ pub fn renameat(old_fd: i32, old_path: VirtAddr, new_fd: i32, new_path: VirtAddr
 
     let old_parent_node = old_node.lookup_parent()?;
     let old_parent_inode = old_parent_node.entry.get_inode().ok_or(Errno::ENOENT)?;
-    old_parent_inode.try_access(&identity, OpenFlags::Write, false)?;
+    old_parent_inode.try_access(&identity, AccessFlags::Write, false)?;
 
     let new_node = PathNode::lookup(
         root,
@@ -1026,7 +1015,7 @@ pub fn renameat(old_fd: i32, old_path: VirtAddr, new_fd: i32, new_path: VirtAddr
 
     let new_parent_node = new_node.lookup_parent()?;
     let new_parent_inode = new_parent_node.entry.get_inode().ok_or(Errno::ENOENT)?;
-    new_parent_inode.try_access(&identity, OpenFlags::Write, false)?;
+    new_parent_inode.try_access(&identity, AccessFlags::Write, false)?;
 
     match &old_parent_inode.node_ops {
         NodeOps::Directory(x) => x.rename(
@@ -1070,7 +1059,7 @@ pub fn truncate(path: VirtAddr, length: i64) -> EResult<()> {
         LookupFlags::MustExist | LookupFlags::FollowSymlinks,
     )?;
     let inode = node.entry.get_inode().ok_or(Errno::ENOENT)?;
-    inode.try_access(&identity, OpenFlags::Write, false)?;
+    inode.try_access(&identity, AccessFlags::Write, false)?;
 
     match &inode.node_ops {
         NodeOps::Regular(ops) => ops.truncate(&inode, length as u64),
@@ -1493,7 +1482,7 @@ pub fn linkat(
 
     let new_parent_node = new_node.lookup_parent()?;
     let new_parent_inode = new_parent_node.entry.get_inode().ok_or(Errno::ENOENT)?;
-    new_parent_inode.try_access(&identity, OpenFlags::Write, false)?;
+    new_parent_inode.try_access(&identity, AccessFlags::Write, false)?;
 
     match &new_parent_inode.node_ops {
         NodeOps::Directory(x) => x.link(&new_parent_inode, &new_node, &target_inode, &identity),

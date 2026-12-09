@@ -32,7 +32,7 @@ use crate::{
         cache::LookupFlags,
         file::{FilePosition, MmapFlags, OpenFlags},
         fs::devtmpfs,
-        inode::{MknodTarget, Mode, NodeOps},
+        inode::{AccessFlags, MknodTarget, Mode, NodeOps},
     },
 };
 use alloc::sync::Arc;
@@ -61,7 +61,7 @@ pub fn mkdir(
         .entry
         .get_inode()
         .ok_or(Errno::ENOENT)?;
-    parent_inode.try_access(identity, OpenFlags::Write, false)?;
+    parent_inode.try_access(identity, AccessFlags::Write, false)?;
 
     match &parent_inode.node_ops {
         NodeOps::Directory(x) => {
@@ -87,7 +87,7 @@ pub fn symlink(
         .entry
         .get_inode()
         .ok_or(Errno::ENOENT)?;
-    parent_inode.try_access(identity, OpenFlags::Write, false)?;
+    parent_inode.try_access(identity, AccessFlags::Write, false)?;
 
     // Create the symlink in the parent directory.
     match &parent_inode.node_ops {
@@ -106,7 +106,7 @@ pub fn unlink(root: PathNode, cwd: PathNode, path: &[u8], identity: &Identity) -
 
     let parent = node.lookup_parent()?;
     let parent_inode = parent.entry.get_inode().ok_or(Errno::ENOENT)?;
-    parent_inode.try_access(identity, OpenFlags::Write, false)?;
+    parent_inode.try_access(identity, AccessFlags::Write, false)?;
 
     match &parent_inode.node_ops {
         NodeOps::Directory(x) => x.unlink(&parent_inode, &node, identity),
@@ -137,7 +137,7 @@ pub fn rmdir(root: PathNode, cwd: PathNode, path: &[u8], identity: &Identity) ->
 
     let parent = node.lookup_parent()?;
     let parent_inode = parent.entry.get_inode().ok_or(Errno::ENOENT)?;
-    parent_inode.try_access(identity, OpenFlags::Write, false)?;
+    parent_inode.try_access(identity, AccessFlags::Write, false)?;
 
     match &parent_inode.node_ops {
         NodeOps::Directory(x) => x.rmdir(&parent_inode, &node, identity),
@@ -159,7 +159,7 @@ pub fn mknod(
         .lookup_parent()
         .and_then(|p| p.entry.get_inode().ok_or(Errno::ENOENT))
         .expect("Entry has no parent node?");
-    parent.try_access(identity, OpenFlags::Write, false)?;
+    parent.try_access(identity, AccessFlags::Write, false)?;
 
     let dir = match &parent.node_ops {
         NodeOps::Directory(x) => x,

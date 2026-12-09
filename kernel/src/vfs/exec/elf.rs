@@ -483,14 +483,17 @@ impl ElfFormat {
                     let mut interp_name = vec![0u8; phdr.p_filesz as usize - 1]; // Minus the trailing NUL.
                     file.pread_kernel(&mut interp_name, phdr.p_offset as _)?;
                     // Open the interpreter and save it in the info.
-                    info.interpreter = Some(File::open(
+                    let identity = proc.identity.lock();
+                    let interp = File::open(
                         proc.root_dir.lock().clone(),
                         proc.working_dir.lock().clone(),
                         &interp_name,
                         OpenFlags::Read | OpenFlags::Executable,
                         Mode::empty(),
-                        &proc.identity.lock(),
-                    )?)
+                        &identity,
+                    )?;
+                    interp.inode.check_exec(&identity)?;
+                    info.interpreter = Some(interp);
                 }
                 _ => (),
             }
