@@ -166,7 +166,7 @@ impl PageAllocator for KernelAlloc {
             let page_count = head.pages[idx].count;
             let next = head.pages[idx].next;
 
-            if page_count >= pages && page_addr + bytes < limit {
+            if page_count >= pages && page_addr + bytes <= limit {
                 chosen = Some((idx, prev_it));
                 if limit != PhysAddr(usize::MAX) {
                     break;
@@ -192,9 +192,21 @@ impl PageAllocator for KernelAlloc {
                 }
                 head.pages[idx].next = NO_PAGE;
                 head.pages[idx].count = 0;
-            } else {
+            } else if page_addr + page_count * arch::virt::get_page_size() <= limit {
                 head.pages[idx].count -= pages;
                 addr = Some(page_addr + head.pages[idx].count * arch::virt::get_page_size());
+            } else {
+                let rest = idx + pages;
+                head.pages[rest].count = page_count - pages;
+                head.pages[rest].next = next;
+                if let Some(prev) = prev {
+                    head.pages[prev].next = rest;
+                } else {
+                    head.head = rest;
+                }
+                head.pages[idx].next = NO_PAGE;
+                head.pages[idx].count = 0;
+                addr = Some(page_addr);
             }
         }
 
