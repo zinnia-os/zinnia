@@ -134,24 +134,25 @@ static void find_framebuffer(struct boot_framebuffer* out) {
     out->blue = (struct boot_color){fb->blue_mask_shift, fb->blue_mask_size};
 }
 
-static bool load() {
+[[noreturn]]
+void loader_main() {
     const struct limine_memmap_response* memmap = memmap_request.response;
     const struct limine_executable_address_response* exec = executable_address_request.response;
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_revision) || !memmap || !hhdm_request.response || !exec)
-        return false;
+        goto fail;
     hhdm_offset = hhdm_request.response->offset;
 
     if (!arch_check_cpu() || !init_pool(memmap))
-        return false;
+        goto fail;
 
     const struct limine_bootloader_info_response* info = bootloader_info_request.response;
     struct kernel_image kernel;
     if (!loader_load_kernel(&kernel, info ? info->name : "Limine"))
-        return false;
+        goto fail;
 
     uint64_t mem;
     if (!loader_alloc(PHYS_RECLAIMABLE, (memmap->entry_count + 2) * sizeof(struct phys_mem), &mem))
-        return false;
+        goto fail;
 
     const struct limine_executable_file_response* file = executable_file_request.response;
     if (file && file->executable_file->string) {
@@ -163,7 +164,7 @@ static bool load() {
     for (size_t i = 0; modules && i < modules->module_count; i++) {
         const struct limine_file* module = modules->modules[i];
         if (!loader_add_file(&kernel, module->path, to_phys(module->address), module->size))
-            return false;
+            goto fail;
     }
 
     find_framebuffer(&kernel.info->fb);
@@ -182,16 +183,13 @@ static bool load() {
             exec->physical_base + (trampoline - exec->virtual_base),
             &root
         ))
-        return false;
+        goto fail;
 
     struct phys_mem* mem_map = loader_ptr(mem);
     loader_set_mem_map(&kernel, mem_map, convert_mem_map(memmap, mem_map));
     arch_enter_kernel(root, kernel.entry);
-}
 
-[[noreturn]]
-void loader_main() {
-    load();
+fail:
     for (;;)
         asm volatile("");
 }
