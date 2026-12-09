@@ -37,9 +37,6 @@ cfg.set_quoted('ZINNIA_LINKER_ID', c_compiler.get_linker_id())
 cfg.set_quoted('CONFIG_KERNEL_FLAVOR', get_option('kernel_flavor'))
 
 ktest = get_option('ktest').require(
-    target_machine.cpu_family() == 'x86_64',
-    error_message: 'ktest is only supported on x86_64',
-).require(
     get_option('efistub').allowed(),
     error_message: 'ktest needs the EFI stub',
 ).allowed()

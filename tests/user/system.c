@@ -22,7 +22,6 @@ UTEST(system, uname) {
     struct sys_ret ret = sys_getuname(&uts);
     ASSERT_EQ(ret.error, 0);
     EXPECT_STREQ(uts.sysname, "Zinnia");
-    EXPECT_STREQ(uts.machine, "x86_64");
 }
 
 UTEST(syslog, long_message) {

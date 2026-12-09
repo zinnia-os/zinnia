@@ -33,7 +33,7 @@ For larger changes, please open an issue and/or ask first.
 
 ### Building and Testing
 
-Tests run on x86_64 in QEMU and need an OVMF image (set with `-Dovmf=`
+Tests run in QEMU and need an OVMF image (set with `-Dovmf=`
 if Meson can't find it). Configure with `-Dktest=enabled`, then run:
 ```sh
 meson test -C $build_dir

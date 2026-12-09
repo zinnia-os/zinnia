@@ -1,22 +1,28 @@
 fs = import('fs')
 
+arch = target_machine.cpu_family()
+
+utest_c_args = [
+    '-ffreestanding',
+    '-nostdinc',
+    '-fno-pic',
+    '-fno-stack-protector',
+]
+if arch == 'x86_64'
+    utest_c_args += '-masm=intel'
+endif
+
 # Userspace tests.
 utest_init = executable(
     'init',
     sources: files(
-        'user/lib/crt0.S',
+        'user/lib' / arch / 'crt0.S',
         'user/lib/utest.c',
         'user/memory.c',
         'user/system.c',
     ),
     include_directories: include_directories('..', '../include', '../kernel', '../kernel/include'),
-    c_args: [
-        '-ffreestanding',
-        '-nostdinc',
-        '-fno-pic',
-        '-fno-stack-protector',
-        '-masm=intel',
-    ],
+    c_args: utest_c_args,
     link_args: [
         '-nostdlib',
         '-static',
@@ -41,10 +47,8 @@ test_initramfs = custom_target(
     ],
 )
 
-# Try to find an OVMF.
-ovmf = get_option('ovmf')
-if ovmf == ''
-    foreach path : [
+if arch == 'x86_64'
+    ovmf_paths = [
         '/usr/share/qemu/ovmf-x86_64-4m.bin',
         '/usr/share/qemu/ovmf-x86_64.bin',
         '/usr/share/ovmf/OVMF.fd',
@@ -52,6 +56,32 @@ if ovmf == ''
         '/usr/share/edk2/x64/OVMF.fd',
         '/usr/share/edk2/ovmf/OVMF.fd',
     ]
+    efi_boot_file = 'BOOTX64.EFI'
+    qemu = [
+        find_program('qemu-system-x86_64'),
+        '-M', 'q35',
+        '-accel', 'kvm',
+        '-accel', 'tcg',
+    ]
+elif arch == 'riscv64'
+    ovmf_paths = [
+        '/usr/share/edk2/riscv64/RISCV_VIRT_CODE.fd',
+        '/usr/share/edk2/riscv/RISCV_VIRT_CODE.fd',
+        '/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd',
+    ]
+    efi_boot_file = 'BOOTRISCV64.EFI'
+
+    # With ACPI the firmware doesn't pass a device tree.
+    qemu = [
+        find_program('qemu-system-riscv64'),
+        '-M', 'virt,acpi=off',
+    ]
+endif
+
+# Try to find an OVMF.
+ovmf = get_option('ovmf')
+if ovmf == ''
+    foreach path : ovmf_paths
         if ovmf == '' and fs.is_file(path)
             ovmf = path
         endif
@@ -59,20 +89,16 @@ if ovmf == ''
 endif
 assert(ovmf != '', 'ktest needs an OVMF image, set it with -Dovmf=')
 
-qemu = [
-    find_program('qemu-system-x86_64'),
-    '-M', 'q35',
+qemu += [
+    '-drive', 'if=pflash,unit=0,format=raw,readonly=on,file=' + ovmf,
     '-m', '512M',
     '-smp', '4',
-    '-accel', 'kvm',
-    '-accel', 'tcg',
     '-cpu', 'max',
     '-nic', 'none',
     '-display', 'none',
     '-monitor', 'none',
     '-serial', 'stdio',
     '-no-reboot',
-    '-bios', ovmf,
 ]
 
 test_images = {
@@ -95,7 +121,7 @@ foreach name, image : test_images
     )
 
     esp = [
-        zinnia_efi.full_path() + '=EFI/BOOT/BOOTX64.EFI',
+        zinnia_efi.full_path() + '=EFI/BOOT/' + efi_boot_file,
         conf.full_path() + '=EFI/zinnia/cmdline',
     ]
 

@@ -16,26 +16,13 @@ struct sys_ret {
     uintptr_t error;
 };
 
-static inline struct sys_ret syscall6(
-    uintptr_t num,
-    uintptr_t a0,
-    uintptr_t a1,
-    uintptr_t a2,
-    uintptr_t a3,
-    uintptr_t a4,
-    uintptr_t a5
-) {
-    register uintptr_t r10 asm("r10") = a3;
-    register uintptr_t r8 asm("r8") = a4;
-    register uintptr_t r9 asm("r9") = a5;
-    uintptr_t value;
-    uintptr_t error;
-    asm volatile("syscall"
-                 : "=a"(value), "=d"(error)
-                 : "a"(num), "D"(a0), "S"(a1), "d"(a2), "r"(r10), "r"(r8), "r"(r9)
-                 : "rcx", "r11", "memory");
-    return (struct sys_ret){value, error};
-}
+#if defined(__x86_64__)
+#include <tests/user/lib/x86_64/syscall.h>
+#elif defined(__riscv) && __riscv_xlen == 64
+#include <tests/user/lib/riscv64/syscall.h>
+#else
+#error "Unsupported architecture"
+#endif
 
 static inline struct sys_ret syscall3(uintptr_t num, uintptr_t a0, uintptr_t a1, uintptr_t a2) {
     return syscall6(num, a0, a1, a2, 0, 0, 0);
