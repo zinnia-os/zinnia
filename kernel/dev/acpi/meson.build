@@ -1,4 +1,4 @@
-have_acpi = target_machine.cpu_family() in ['x86_64', 'riscv64']
+have_acpi = target_machine.cpu_family() in ['aarch64', 'riscv64', 'x86_64']
 cfg.set10('CONFIG_HAVE_ACPI', have_acpi)
 if not have_acpi
     subdir_done()
