@@ -2,7 +2,6 @@ kernel_sources += files(
     'clock.c',
     'cmdline.c',
     'console.c',
-    'entry.c',
     'guid.c',
     'initgraph.c',
     'iovec.c',
@@ -28,3 +27,7 @@ kernel_sources += files(
     'unwind.c',
     'workqueue.c',
 )
+
+if not get_option('limine').allowed()
+    kernel_sources += files('entry.c')
+endif

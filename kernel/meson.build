@@ -48,8 +48,12 @@ kernel_sources = []
 modules = {}
 module_rules = {}
 
+zinnia_datadir = get_option('datadir') / 'zinnia'
+zinnia_bootdir = get_option('datadir') / 'zinnia' / 'boot'
+
 # These dirs go first so we can add arch-specific flags to drivers.
 subdir('arch' / target_machine.cpu_family())
+subdir('boot' / 'limine') # TODO: Workaround for limine since EFISTUB needs to run after this.
 subdir('core')
 subdir('sync')
 subdir('proc')
@@ -69,8 +73,6 @@ configure_file(
     configuration: cfg,
     output: 'config.h',
 )
-
-zinnia_datadir = get_option('datadir') / 'zinnia'
 
 mod_summary = {}
 modular_modules = {}
@@ -109,7 +111,7 @@ kernel = executable(
     install_dir: zinnia_datadir,
 )
 
-subdir('boot')
+subdir('boot' / 'efi')
 
 foreach name, sources : modular_modules
     shared_library(

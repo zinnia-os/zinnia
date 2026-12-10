@@ -3,8 +3,8 @@
 #pragma once
 
 #include <boot/efi/efi.h>
-#include <boot/loader/loader.h>
-#include <boot/loader/loader_arch.h>
+#include <boot/efi/loader.h>
+#include <boot/efi/loader_arch.h>
 #include <stddef.h>
 #include <stdint.h>
 
