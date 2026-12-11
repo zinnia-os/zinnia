@@ -77,10 +77,9 @@ errno_t irq_line_attach_task(struct irq_line* line, struct irq_handler* handler,
 void irq_lock();
 void irq_unlock();
 
-// Hints to stop execution on this CPU until an interrupt happens.
-
 #include <bits/irq.h>
 
+// Hints to stop execution on this CPU until an interrupt happens.
 static inline void irq_wait() {
     arch_irq_wait();
 }
