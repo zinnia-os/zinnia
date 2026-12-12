@@ -1,1 +1,4 @@
-kernel_sources += files('ns16550a.c')
+kernel_sources += files(
+    'apple-s5l.c',
+    'ns16550a.c',
+)
