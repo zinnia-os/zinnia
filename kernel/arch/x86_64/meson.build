@@ -11,6 +11,7 @@ kernel_sources += files(
     'bootcon.c',
     'gdt.c',
     'hpet.c',
+    'i8042.c',
     'idt.c',
     'ioapic.c',
     'irq.c',
