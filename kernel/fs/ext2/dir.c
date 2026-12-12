@@ -306,6 +306,22 @@ static errno_t remove_entry(struct ext2_inode_info* dir, const char* name, size_
     return ext2_store(dir);
 }
 
+static errno_t set_entry(struct ext2_inode_info* dir, const char* name, size_t name_len, uint32_t ino, uint8_t type) {
+    struct dir_iter it;
+    errno_t status = dir_find(dir, name, name_len, &it);
+    if (status)
+        return status;
+
+    struct ext2_dir_entry* entry = dir_iter_entry(&it, it.offset);
+    entry->inode = cpu_to_le32(ino);
+    entry->file_type = type;
+    buf_mark_dirty(it.buf);
+    dir_iter_finish(&it);
+
+    dir_modified(dir);
+    return ext2_store(dir);
+}
+
 static struct ext2_inode_info* checked_info(struct ext2_super* sb, struct vfs_node* node) {
     // Nodes from another file system have their own private struct, don't cast them.
     if (!node || node->sb != &sb->base)
@@ -765,7 +781,189 @@ static errno_t ext2_dir_rmdir(struct vfs_node* node, struct vfs_path* path, cons
     return remove_child(node, path, true);
 }
 
-// TODO: rename.
+static bool entry_is_ancestor(struct vfs_entry* ancestor, struct vfs_entry* entry) {
+    for (struct vfs_entry* it = entry; it; it = it->parent) {
+        if (it == ancestor)
+            return true;
+    }
+    return false;
+}
+
+static errno_t check_rename(
+    struct ext2_inode_info* old_dir,
+    struct vfs_entry* old_entry,
+    struct ext2_inode_info* new_dir,
+    struct vfs_entry* new_entry,
+    struct ext2_inode_info* moved,
+    struct ext2_inode_info* replaced
+) {
+    uint32_t ino;
+    errno_t status = dir_lookup_ino(old_dir, old_entry->name, old_entry->name_len, &ino);
+    if (!status && ino != moved->ino)
+        status = ENOENT;
+    if (status)
+        return status;
+
+    status = dir_lookup_ino(new_dir, new_entry->name, new_entry->name_len, &ino);
+    if (status == ENOENT && replaced)
+        return ENOENT;
+    if (!status && (!replaced || ino != replaced->ino))
+        return EEXIST;
+    if (status && status != ENOENT)
+        return status;
+
+    if (replaced && ext2_is_dir(&replaced->raw)) {
+        bool empty;
+        status = dir_is_empty(replaced, &empty);
+        if (status)
+            return status;
+        if (!empty)
+            return ENOTEMPTY;
+    }
+
+    const bool cross = old_dir != new_dir;
+    if (ext2_is_dir(&moved->raw) && cross && !replaced && new_dir->raw.i_links_count >= EXT2_LINK_MAX)
+        return EMLINK;
+    if (new_entry->name_len > EXT2_NAME_LEN)
+        return ENAMETOOLONG;
+
+    return 0;
+}
+
+static errno_t do_rename(
+    struct ext2_inode_info* old_dir,
+    struct vfs_entry* old_entry,
+    struct ext2_inode_info* new_dir,
+    struct vfs_entry* new_entry,
+    struct ext2_inode_info* moved,
+    struct ext2_inode_info* replaced
+) {
+    struct ext2_super* sb = old_dir->sb;
+    const bool moved_dir = ext2_is_dir(&moved->raw);
+    const bool cross = old_dir != new_dir;
+
+    errno_t status = check_rename(old_dir, old_entry, new_dir, new_entry, moved, replaced);
+    if (status)
+        return status;
+
+    const uint8_t type = file_type_of(sb, moved->raw.i_mode);
+    status = replaced ? set_entry(new_dir, new_entry->name, new_entry->name_len, moved->ino, type)
+                      : add_entry(new_dir, new_entry->name, new_entry->name_len, moved->ino, type);
+    if (status)
+        return status;
+
+    status = remove_entry(old_dir, old_entry->name, old_entry->name_len, moved->ino);
+    if (status)
+        return status;
+
+    if (moved_dir && cross) {
+        status = set_entry(moved, "..", 2, new_dir->ino, file_type_of(sb, __S_IFDIR));
+        if (status)
+            return status;
+        if (old_dir->raw.i_links_count > 0)
+            old_dir->raw.i_links_count--;
+        new_dir->raw.i_links_count++;
+    }
+    if (replaced && ext2_is_dir(&replaced->raw) && new_dir->raw.i_links_count > 0)
+        new_dir->raw.i_links_count--;
+
+    ext2_touch(moved, false);
+    status = ext2_store(moved);
+    const errno_t old_store = ext2_store(old_dir);
+    const errno_t new_store = ext2_store(new_dir);
+    if (status)
+        return status;
+    return old_store ? old_store : new_store;
+}
+
+static errno_t ext2_dir_rename(
+    struct vfs_node* node,
+    struct vfs_path* path,
+    struct vfs_node* target,
+    struct vfs_path* target_path,
+    const struct ident* identity
+) {
+    struct ext2_inode_info* old_dir = ext2_info(node);
+    struct ext2_super* sb = old_dir->sb;
+    if (!sb->writable)
+        return EROFS;
+
+    struct ext2_inode_info* new_dir = checked_info(sb, target);
+    if (new_dir == nullptr)
+        return EXDEV;
+
+    struct vfs_node* moved_node = vfs_entry_get_inode(path->entry);
+    struct ext2_inode_info* moved_info = checked_info(sb, moved_node);
+
+    struct vfs_node* replaced_node = vfs_entry_get_inode(target_path->entry);
+    struct ext2_inode_info* replaced_info = checked_info(sb, replaced_node);
+
+    errno_t status = 0;
+    if (moved_info == nullptr)
+        status = ENOENT;
+    else if (replaced_node && !replaced_info)
+        status = EXDEV;
+    else if (moved_info == old_dir || moved_info == new_dir || replaced_info == old_dir || replaced_info == new_dir)
+        status = EINVAL;
+
+    if (status)
+        goto out;
+
+    mutex_lock(&sb->rename_lock);
+
+    struct ext2_inode_info* first = old_dir;
+    struct ext2_inode_info* second = new_dir;
+    if (old_dir != new_dir) {
+        struct vfs_entry* old_parent = path->entry->parent;
+        struct vfs_entry* new_parent = target_path->entry->parent;
+        const bool new_under_old = entry_is_ancestor(old_parent, new_parent);
+        const bool old_under_new = entry_is_ancestor(new_parent, old_parent);
+        if (old_under_new || (!new_under_old && (uintptr_t)new_dir < (uintptr_t)old_dir)) {
+            first = new_dir;
+            second = old_dir;
+        }
+    }
+
+    rwlock_write_lock(&first->lock);
+    if (second != first)
+        rwlock_write_lock(&second->lock);
+    rwlock_write_lock(&moved_info->lock);
+    if (replaced_info)
+        rwlock_write_lock(&replaced_info->lock);
+
+    if (old_dir->raw.i_links_count == 0 || new_dir->raw.i_links_count == 0)
+        status = ENOENT;
+    else
+        status = do_rename(old_dir, path->entry, new_dir, target_path->entry, moved_info, replaced_info);
+    if (!status && replaced_info)
+        status = drop_link(replaced_info, replaced_node, ext2_is_dir(&replaced_info->raw));
+
+    ext2_update_vnode(moved_node, moved_info);
+    ext2_update_vnode(node, old_dir);
+    ext2_update_vnode(target, new_dir);
+
+    if (replaced_info)
+        rwlock_write_unlock(&replaced_info->lock);
+    rwlock_write_unlock(&moved_info->lock);
+    if (second != first)
+        rwlock_write_unlock(&second->lock);
+    rwlock_write_unlock(&first->lock);
+    mutex_unlock(&sb->rename_lock);
+
+    if (!status) {
+        vfs_entry_set_inode(target_path->entry, moved_node);
+        vfs_entry_set_negative(path->entry);
+        vfs_entry_replace_children(target_path->entry, path->entry);
+    }
+
+out:
+    if (replaced_node)
+        vfs_node_unref(replaced_node);
+    if (moved_node)
+        vfs_node_unref(moved_node);
+
+    return 0;
+}
 
 static const struct vfs_file_ops ext2_dir_file_ops = {};
 
@@ -781,6 +979,7 @@ const struct vfs_node_ops ext2_dir_ops = {
         .link = ext2_dir_link,
         .unlink = ext2_dir_unlink,
         .rmdir = ext2_dir_rmdir,
+        .rename = ext2_dir_rename,
         .mknod = ext2_dir_mknod,
         .get_dir_entries = ext2_dir_get_dir_entries,
     },

@@ -352,6 +352,7 @@ static errno_t ext2_mount(const struct vfs_filesystem* fs, enum mount_flags flag
     sb->base.dev = dev->dev;
     sb->dev = dev;
     mutex_init(&sb->alloc_lock);
+    mutex_init(&sb->rename_lock);
     mutex_init(&sb->icache_lock);
     condvar_init(&sb->icache_cv);
     radix_init(&sb->icache);

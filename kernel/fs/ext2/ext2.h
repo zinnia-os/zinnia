@@ -176,6 +176,7 @@ struct ext2_super {
     uint16_t mnt_count;
     struct ext2_group* groups;
 
+    mutex_t rename_lock;
     mutex_t icache_lock;
     struct condvar icache_cv;
     struct radix_tree icache;
