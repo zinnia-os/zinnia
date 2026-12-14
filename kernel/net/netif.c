@@ -186,6 +186,14 @@ struct netif* netif_by_index(uint32_t index) {
     return find_netif(match_index, &index);
 }
 
+static bool match_default(struct netif* netif, const void* ctx) {
+    return !netif->loopback;
+}
+
+struct netif* netif_default() {
+    return find_netif(match_default, nullptr);
+}
+
 static struct netif_addr* addr_find(struct netif* netif, const struct inet_addr* addr) {
     for (struct netif_addr* it = tailq_first(&netif->addrs); it; it = tailq_next(it, link)) {
         if (inet_addr_eq(&it->addr, addr))
@@ -213,7 +221,17 @@ errno_t netif_addr_add(struct netif* netif, const struct inet_addr* addr, uint8_
         return EEXIST;
     }
 
-    // TODO: Add a route to the address's subnet.
+    // Add a route to the address's own subnet because everything on it is reachable directly.
+    const struct inet_addr net = inet_addr_mask(addr, prefixlen);
+    const struct inet_addr on_link = {.family = AF_UNSPEC};
+    errno_t status = route_add(&net, prefixlen, &on_link, netif);
+
+    // Keep the address if another address on this interface already routes that subnet.
+    if (status && status != EEXIST) {
+        netif_addr_del(netif, addr);
+        return status;
+    }
+
     return 0;
 }
 
@@ -227,7 +245,10 @@ errno_t netif_addr_del(struct netif* netif, const struct inet_addr* addr) {
     if (!entry)
         return EADDRNOTAVAIL;
 
-    // TODO: Remove the subnet route.
+    // Ignore the result because the subnet route may belong to another address and be gone already.
+    const struct inet_addr net = inet_addr_mask(&entry->addr, entry->prefixlen);
+    route_del(&net, entry->prefixlen, netif);
+
     mem_free(entry, sizeof(*entry));
 
     return 0;
@@ -263,7 +284,7 @@ static errno_t get_sockaddr_in(const struct __sockaddr* in, struct ipv4_addr* ou
 
 static errno_t mask_to_prefix(uint32_t mask, uint8_t* out) {
     uint8_t prefixlen = 0;
-    while (prefixlen < 32 && (mask & (1U << (31 - prefixlen))))
+    while (prefixlen < IPV4_ADDR_BITS && (mask & (1U << (IPV4_ADDR_BITS - 1 - prefixlen))))
         prefixlen++;
 
     // A mask with a hole in it has no prefix length.
@@ -473,11 +494,122 @@ static errno_t ioctl_ifname(__user struct __ifreq* ureq) {
     return usercopy_write(ureq, &req, sizeof(req)) ? 0 : EFAULT;
 }
 
-errno_t netif_ioctl(uintptr_t request, uintptr_t arg) {
-    // TODO: Add the route ioctls.
+static errno_t rtentry_parse_dst(const struct __rtentry* rt, struct inet_addr* out_dst, uint8_t* out_prefixlen) {
+    struct ipv4_addr dst;
+    errno_t status = get_sockaddr_in(&rt->rt_dst, &dst);
+    if (status)
+        return status;
 
-    // Only root may change an interface.
-    if (ifreq_is_set(request) && !net_privileged())
+    // Start with a host route because that's what a missing mask means.
+    uint8_t prefixlen = IPV4_ADDR_BITS;
+    if (!(rt->rt_flags & RTF_HOST)) {
+        struct ipv4_addr mask;
+        if (get_sockaddr_in(&rt->rt_genmask, &mask) == 0) {
+            status = mask_to_prefix(be32_to_cpu(mask.be), &prefixlen);
+            if (status)
+                return status;
+        } else if (!dst.be) {
+            // 0.0.0.0 without a mask is the default route.
+            prefixlen = 0;
+        }
+    }
+
+    const struct inet_addr addr = inet_addr_from_v4(dst);
+    *out_dst = inet_addr_mask(&addr, prefixlen);
+    *out_prefixlen = prefixlen;
+
+    return 0;
+}
+
+static errno_t rtentry_get_dev(const struct __rtentry* rt, struct netif** out) {
+    const __user char* uname = (const __user char*)rt->rt_dev;
+    *out = nullptr;
+
+    // The device is optional.
+    if (!uname)
+        return 0;
+
+    size_t len;
+    if (!usercopy_strlen(uname, IFNAMSIZ, &len))
+        return EFAULT;
+
+    char name[IFNAMSIZ] = {};
+    if (!usercopy_read(name, uname, MIN(len, IFNAMSIZ - 1)))
+        return EFAULT;
+
+    *out = netif_by_name(name, IFNAMSIZ);
+    if (!*out)
+        return ENODEV;
+
+    return 0;
+}
+
+static errno_t ioctl_route(uintptr_t request, __user struct __rtentry* urt) {
+    struct __rtentry rt;
+    if (!usercopy_read(&rt, urt, sizeof(rt)))
+        return EFAULT;
+
+    struct inet_addr dst;
+    uint8_t prefixlen;
+    errno_t status = rtentry_parse_dst(&rt, &dst, &prefixlen);
+    if (status)
+        return status;
+
+    struct inet_addr gateway = {.family = AF_UNSPEC};
+    if (rt.rt_flags & RTF_GATEWAY) {
+        struct ipv4_addr gw;
+        status = get_sockaddr_in(&rt.rt_gateway, &gw);
+        if (status)
+            return status;
+
+        gateway = inet_addr_from_v4(gw);
+    }
+
+    struct netif* netif;
+    status = rtentry_get_dev(&rt, &netif);
+    if (status)
+        return status;
+
+    char dst_buf[INET_ADDR_STRLEN];
+    inet_addr_format(&dst, dst_buf);
+
+    if (request == SIOCDELRT) {
+        status = route_del(&dst, prefixlen, netif);
+        log("Dropped route %s/%u\n", dst_buf, prefixlen);
+        goto out;
+    }
+
+    // Use whatever interface can reach the gateway if no device was given.
+    if (!netif && gateway.family == AF_INET) {
+        struct inet_addr next_hop;
+        route_lookup(&gateway, nullptr, &netif, &next_hop);
+    }
+
+    if (!netif)
+        netif = netif_default();
+    if (!netif)
+        return ENETUNREACH;
+
+    status = route_add(&dst, prefixlen, &gateway, netif);
+
+    char gw_buf[INET_ADDR_STRLEN];
+    inet_addr_format(&gateway, gw_buf);
+    log("%s route %s/%u via %s\n", netif->name, dst_buf, prefixlen, gw_buf);
+
+out:
+    if (netif)
+        netif_unref(netif);
+
+    return status;
+}
+
+static bool ioctl_is_route(uintptr_t request) {
+    return request == SIOCADDRT || request == SIOCDELRT;
+}
+
+errno_t netif_ioctl(uintptr_t request, uintptr_t arg) {
+    // Only root may change an interface or the route table.
+    if ((ifreq_is_set(request) || ioctl_is_route(request)) && !net_privileged())
         return EPERM;
 
     switch (request) {
@@ -485,6 +617,9 @@ errno_t netif_ioctl(uintptr_t request, uintptr_t arg) {
         return ioctl_ifconf((__user struct __ifconf*)arg);
     case SIOCGIFNAME:
         return ioctl_ifname((__user struct __ifreq*)arg);
+    case SIOCADDRT:
+    case SIOCDELRT:
+        return ioctl_route(request, (__user struct __rtentry*)arg);
     case SIOCGIFINDEX:
     case SIOCGIFHWADDR:
     case SIOCGIFADDR:

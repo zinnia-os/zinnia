@@ -5,6 +5,7 @@
 #include <core/init.h>
 #include <core/initgraph.h>
 #include <core/print.h>
+#include <core/utils.h>
 #include <fs/ident.h>
 #include <net/net.h>
 #include <net/private.h>
@@ -36,6 +37,39 @@ bool inet_addr_eq(const struct inet_addr* a, const struct inet_addr* b) {
     default:
         return true;
     }
+}
+
+struct inet_addr inet_addr_mask(const struct inet_addr* addr, uint8_t prefixlen) {
+    struct inet_addr out = *addr;
+
+    switch (addr->family) {
+    case AF_INET:
+        out.v4.be &= cpu_to_be32(ipv4_prefix_mask(MIN(prefixlen, IPV4_ADDR_BITS)));
+        break;
+    case AF_INET6:
+        for (size_t i = 0; i < sizeof(out.v6.bytes); i++) {
+            const size_t bits = i * 8;
+            if (prefixlen <= bits)
+                out.v6.bytes[i] = 0;
+            else if (prefixlen < bits + 8)
+                out.v6.bytes[i] &= 0xff << (8 - (prefixlen - bits));
+        }
+        break;
+    default:
+        break;
+    }
+
+    return out;
+}
+
+bool inet_addr_prefix_match(const struct inet_addr* a, const struct inet_addr* b, uint8_t prefixlen) {
+    if (a->family != b->family)
+        return false;
+
+    const struct inet_addr ma = inet_addr_mask(a, prefixlen);
+    const struct inet_addr mb = inet_addr_mask(b, prefixlen);
+
+    return inet_addr_eq(&ma, &mb);
 }
 
 void inet_addr_format(const struct inet_addr* addr, char buf[static INET_ADDR_STRLEN]) {

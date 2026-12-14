@@ -23,6 +23,7 @@ constexpr size_t ETH_DATA_LEN = 1500;
 constexpr size_t ETH_FRAME_LEN = ETH_HLEN + ETH_DATA_LEN;
 constexpr size_t NET_HEADROOM = 64;
 constexpr size_t INET_ADDR_STRLEN = 46;
+constexpr uint8_t IPV4_ADDR_BITS = 32;
 constexpr size_t MAC_ADDR_STRLEN = 18;
 
 enum eth_protocol : uint16_t {
@@ -38,6 +39,12 @@ enum packet_type : uint8_t {
     PACKET_MULTICAST = __PACKET_MULTICAST,
     PACKET_OTHERHOST = __PACKET_OTHERHOST,
     PACKET_OUTGOING = __PACKET_OUTGOING,
+};
+
+enum route_flags : uint16_t {
+    RTF_UP = __RTF_UP,
+    RTF_GATEWAY = __RTF_GATEWAY,
+    RTF_HOST = __RTF_HOST,
 };
 
 enum netif_flags : uint16_t {
@@ -85,6 +92,10 @@ static inline uint32_t ipv4_prefix_mask(uint8_t prefixlen) {
 
 struct inet_addr inet_addr_from_v4(struct ipv4_addr addr);
 bool inet_addr_eq(const struct inet_addr* a, const struct inet_addr* b);
+// Returns whether the first `prefixlen` bits of `a` and `b` are the same.
+bool inet_addr_prefix_match(const struct inet_addr* a, const struct inet_addr* b, uint8_t prefixlen);
+// Returns `addr` with everything after the first `prefixlen` bits cleared.
+struct inet_addr inet_addr_mask(const struct inet_addr* addr, uint8_t prefixlen);
 void inet_addr_format(const struct inet_addr* addr, char buf[static INET_ADDR_STRLEN]);
 
 struct netif;
@@ -169,6 +180,8 @@ void netif_unref(struct netif* netif);
 struct netif* netif_by_name(const char* name, size_t len);
 // Returns a new reference to the interface with this index, or null.
 struct netif* netif_by_index(uint32_t index);
+// Returns a new reference to the first interface that isn't the loopback, or null.
+struct netif* netif_default();
 
 // Adds `addr` with a prefix of `prefixlen` bits to `netif`.
 errno_t netif_addr_add(struct netif* netif, const struct inet_addr* addr, uint8_t prefixlen);
@@ -179,5 +192,25 @@ bool netif_addr_first(struct netif* netif, enum address_family family, struct ne
 
 // Handles the interface ioctls that work on any socket.
 errno_t netif_ioctl(uintptr_t request, uintptr_t arg);
+
+struct route {
+    struct inet_addr dst;
+    uint8_t prefixlen;
+    struct inet_addr gateway;
+    struct netif* netif;
+    tailq_link(struct route) link;
+};
+
+// Adds a route that sends packets for `dst`/`prefixlen` out of `netif`, through `gateway` if it has one.
+errno_t route_add(const struct inet_addr* dst, uint8_t prefixlen, const struct inet_addr* gateway, struct netif* netif);
+// Removes the route to `dst`/`prefixlen`. If `netif` is null, it does it on every netif device.
+errno_t route_del(const struct inet_addr* dst, uint8_t prefixlen, struct netif* netif);
+// Returns a new reference to the interface that reaches `dst` and the next hop, using only `only` if set.
+errno_t route_lookup(
+    const struct inet_addr* dst,
+    struct netif* only,
+    struct netif** out_netif,
+    struct inet_addr* out_next_hop
+);
 
 INIT_EXTERN(net_stage);
