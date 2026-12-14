@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <core/assert.h>
+#include <core/endian.h>
 #include <core/init.h>
 #include <core/initgraph.h>
 #include <core/print.h>
@@ -17,6 +18,44 @@ bool mac_addr_eq(const struct mac_addr* a, const struct mac_addr* b) {
 
 bool mac_addr_is_multicast(const struct mac_addr* addr) {
     return addr->bytes[0] & 1;
+}
+
+struct inet_addr inet_addr_from_v4(struct ipv4_addr addr) {
+    return (struct inet_addr){.family = AF_INET, .v4 = addr};
+}
+
+bool inet_addr_eq(const struct inet_addr* a, const struct inet_addr* b) {
+    if (a->family != b->family)
+        return false;
+
+    switch (a->family) {
+    case AF_INET:
+        return a->v4.be == b->v4.be;
+    case AF_INET6:
+        return !memcmp(a->v6.bytes, b->v6.bytes, sizeof(a->v6.bytes));
+    default:
+        return true;
+    }
+}
+
+void inet_addr_format(const struct inet_addr* addr, char buf[static INET_ADDR_STRLEN]) {
+    switch (addr->family) {
+    case AF_INET: {
+        const uint32_t v = be32_to_cpu(addr->v4.be);
+        ksnprintf(buf, INET_ADDR_STRLEN, "%u.%u.%u.%u", v >> 24, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
+        break;
+    }
+    case AF_INET6: {
+        const uint8_t* b = addr->v6.bytes;
+        size_t off = 0;
+        for (size_t i = 0; i < 16; i += 2)
+            off += ksnprintf(buf + off, INET_ADDR_STRLEN - off, i ? ":%x" : "%x", (b[i] << 8) | b[i + 1]);
+        break;
+    }
+    default:
+        ksnprintf(buf, INET_ADDR_STRLEN, "none");
+        break;
+    }
 }
 
 void mac_addr_format(const struct mac_addr* addr, char buf[static MAC_ADDR_STRLEN]) {

@@ -39,6 +39,12 @@ void netif_ref(struct netif* netif) {
 void netif_unref(struct netif* netif) {
     if (!refcount_dec(&netif->rc))
         return;
+
+    struct netif_addr* addr;
+    while ((addr = tailq_first(&netif->addrs))) {
+        tailq_remove(&netif->addrs, addr, link);
+        mem_free(addr, sizeof(*addr));
+    }
     mem_free(netif, sizeof(*netif));
 }
 
@@ -71,6 +77,8 @@ errno_t netif_alloc(const struct netif_ops* ops, void* priv, const struct mac_ad
     netif->mac = mac ? *mac : MAC_ZERO;
     netif->mtu = ETH_DATA_LEN;
     atomic_init(&netif->flags, IFF_UP | IFF_RUNNING | IFF_BROADCAST | IFF_MULTICAST);
+    rwlock_init(&netif->addr_lock);
+    tailq_init(&netif->addrs);
     spin_init(&netif->rx_lock);
     tailq_init(&netif->rx_queue);
     work_init(&netif->rx_work, netif_rx_work);
@@ -177,6 +185,49 @@ struct netif* netif_by_index(uint32_t index) {
     return find_netif(match_index, &index);
 }
 
+static struct netif_addr* addr_find(struct netif* netif, const struct inet_addr* addr) {
+    for (struct netif_addr* it = tailq_first(&netif->addrs); it; it = tailq_next(it, link)) {
+        if (inet_addr_eq(&it->addr, addr))
+            return it;
+    }
+    return nullptr;
+}
+
+errno_t netif_addr_add(struct netif* netif, const struct inet_addr* addr, uint8_t prefixlen) {
+    struct netif_addr* entry = mem_alloc(sizeof(*entry), 0);
+    if (!entry)
+        return ENOMEM;
+
+    entry->addr = *addr;
+    entry->prefixlen = prefixlen;
+
+    rwlock_write_lock(&netif->addr_lock);
+    const bool exists = addr_find(netif, addr);
+    if (!exists)
+        tailq_insert_tail(&netif->addrs, entry, link);
+    rwlock_write_unlock(&netif->addr_lock);
+
+    if (exists) {
+        mem_free(entry, sizeof(*entry));
+        return EEXIST;
+    }
+
+    // TODO: Add a route to the address's subnet.
+    return 0;
+}
+
+bool netif_addr_first(struct netif* netif, enum address_family family, struct netif_addr* out) {
+    rwlock_read_lock(&netif->addr_lock);
+    struct netif_addr* it = tailq_first(&netif->addrs);
+    while (it && it->addr.family != family)
+        it = tailq_next(it, link);
+    if (it)
+        *out = *it;
+    rwlock_read_unlock(&netif->addr_lock);
+
+    return it;
+}
+
 static void put_sockaddr_in(struct __sockaddr* out, uint32_t addr_be) {
     // Copy through a typed struct because `out` is only a generic sockaddr.
     struct __sockaddr_in sin = {.sin_family = AF_INET, .sin_addr.s_addr = addr_be};
@@ -203,8 +254,9 @@ static errno_t ioctl_ifconf(__user struct __ifconf* uconf) {
             struct __ifreq req = {};
             memcpy(req.ifr_name, netif->name, IFNAMSIZ);
 
-            // TODO: Report the interface's first IPv4 address once interfaces have addresses.
-            put_sockaddr_in(&req.ifr_addr, 0);
+            // Interfaces without an IPv4 address report 0.
+            struct netif_addr addr;
+            put_sockaddr_in(&req.ifr_addr, netif_addr_first(netif, AF_INET, &addr) ? addr.addr.v4.be : 0);
 
             __user struct __ifreq* dst = (__user struct __ifreq*)(conf.ifc_buf + count * sizeof(req));
             if (!usercopy_write(dst, &req, sizeof(req))) {
@@ -237,9 +289,20 @@ static errno_t ifreq_get(struct netif* netif, uintptr_t request, struct __ifreq*
         return 0;
     case SIOCGIFADDR:
     case SIOCGIFNETMASK:
-    case SIOCGIFBRDADDR:
-        // TODO
-        return EADDRNOTAVAIL;
+    case SIOCGIFBRDADDR: {
+        struct netif_addr addr;
+        if (!netif_addr_first(netif, AF_INET, &addr))
+            return EADDRNOTAVAIL;
+
+        const uint32_t mask = ipv4_prefix_mask(addr.prefixlen);
+        if (request == SIOCGIFADDR)
+            put_sockaddr_in(&req->ifr_addr, addr.addr.v4.be);
+        else if (request == SIOCGIFNETMASK)
+            put_sockaddr_in(&req->ifr_netmask, cpu_to_be32(mask));
+        else
+            put_sockaddr_in(&req->ifr_broadaddr, addr.addr.v4.be | cpu_to_be32(~mask));
+        return 0;
+    }
     case SIOCGIFFLAGS:
         req->ifr_flags = atomic_load(&netif->flags, ATOMIC_RELAXED);
         return 0;

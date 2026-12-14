@@ -9,6 +9,7 @@
 #include <core/refcount.h>
 #include <core/tailq.h>
 #include <core/workqueue.h>
+#include <net/socket.h>
 #include <sync/rwlock.h>
 #include <sync/spin.h>
 #include <stddef.h>
@@ -21,6 +22,7 @@ constexpr size_t ETH_HLEN = 14;
 constexpr size_t ETH_DATA_LEN = 1500;
 constexpr size_t ETH_FRAME_LEN = ETH_HLEN + ETH_DATA_LEN;
 constexpr size_t NET_HEADROOM = 64;
+constexpr size_t INET_ADDR_STRLEN = 46;
 constexpr size_t MAC_ADDR_STRLEN = 18;
 
 enum eth_protocol : uint16_t {
@@ -50,12 +52,40 @@ struct mac_addr {
     uint8_t bytes[ETH_ALEN];
 };
 
+struct ipv4_addr {
+    uint32_t be;
+};
+
+struct ipv6_addr {
+    uint8_t bytes[16];
+};
+
+struct inet_addr {
+    enum address_family family;
+    union {
+        struct ipv4_addr v4;
+        struct ipv6_addr v6;
+    };
+};
+
 static constexpr struct mac_addr MAC_ZERO = {};
 static constexpr struct mac_addr MAC_BROADCAST = {{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}};
 
 bool mac_addr_eq(const struct mac_addr* a, const struct mac_addr* b);
 bool mac_addr_is_multicast(const struct mac_addr* addr);
 void mac_addr_format(const struct mac_addr* addr, char buf[static MAC_ADDR_STRLEN]);
+
+#define IPV4_ADDR(a, b, c, d) \
+    ((struct ipv4_addr){.be = cpu_to_be32(((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (d))})
+
+// Returns the host order IPv4 netmask for a prefix of `prefixlen` bits.
+static inline uint32_t ipv4_prefix_mask(uint8_t prefixlen) {
+    return prefixlen ? UINT32_MAX << (32 - prefixlen) : 0;
+}
+
+struct inet_addr inet_addr_from_v4(struct ipv4_addr addr);
+bool inet_addr_eq(const struct inet_addr* a, const struct inet_addr* b);
+void inet_addr_format(const struct inet_addr* addr, char buf[static INET_ADDR_STRLEN]);
 
 struct netif;
 
@@ -84,6 +114,12 @@ struct netif_ops {
     errno_t (*send)(struct netif* netif, struct netbuf* nb);
 };
 
+struct netif_addr {
+    struct inet_addr addr;
+    uint8_t prefixlen;
+    tailq_link(struct netif_addr) link;
+};
+
 enum netif_stat : uint8_t {
     NETIF_RX_BYTES,
     NETIF_RX_PACKETS,
@@ -106,6 +142,9 @@ struct netif {
     uint32_t mtu;
     _Atomic(uint16_t) flags;
     bool loopback;
+
+    struct rwlock addr_lock;
+    tailq_head(struct netif_addr) addrs;
 
     struct spinlock rx_lock;
     tailq_head(struct netbuf) rx_queue;
@@ -130,6 +169,11 @@ void netif_unref(struct netif* netif);
 struct netif* netif_by_name(const char* name, size_t len);
 // Returns a new reference to the interface with this index, or null.
 struct netif* netif_by_index(uint32_t index);
+
+// Adds `addr` with a prefix of `prefixlen` bits to `netif`.
+errno_t netif_addr_add(struct netif* netif, const struct inet_addr* addr, uint8_t prefixlen);
+// Copies the first address of `family` on `netif` into `out` and returns whether there is one.
+bool netif_addr_first(struct netif* netif, enum address_family family, struct netif_addr* out);
 
 // Handles the interface ioctls that work on any socket.
 errno_t netif_ioctl(uintptr_t request, uintptr_t arg);
