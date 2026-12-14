@@ -4,13 +4,15 @@
 
 #include <core/print.h>
 #include <core/utils.h>
-#include <dev/video/drm/private.h>
+#include <dev/drm/private.h>
 #include <mem/alloc.h>
 #include <mem/usercopy.h>
 #include <stdcountof.h>
 #include <string.h>
 
 constexpr size_t DRM_IOCTL_STACK_SIZE = 128;
+constexpr uint64_t DRM_DUMB_PREFERRED_DEPTH = 24;
+constexpr uint64_t DRM_CURSOR_SIZE = 64;
 
 enum drm_ioctl_flags : uint32_t {
     DRM_RENDER_ALLOW = 1 << 0,
@@ -24,7 +26,7 @@ struct drm_ioctl_desc {
 
 static errno_t write_string(uint64_t ptr, size_t user_len, size_t* out_len, const char* str) {
     const size_t len = strlen(str);
-    // Userspace usually calls this twice, first without a buffer to learn the length.
+    // Userspace usually calls this once without a buffer to learn the length.
     if (ptr && user_len > 0) {
         errno_t status = drm_copy_out(ptr, str, MIN(len, user_len));
         if (status)
@@ -51,7 +53,7 @@ static errno_t drm_ioctl_version(struct drm_file* file, void* data) {
 }
 
 static errno_t drm_ioctl_master(struct drm_file* file, void* data) {
-    // Do nothing, since the only client is always the master.
+    // Do nothing since the only client is always the master.
     return 0;
 }
 
@@ -74,10 +76,26 @@ static errno_t drm_ioctl_set_version(struct drm_file* file, void* data) {
 static errno_t drm_ioctl_get_cap(struct drm_file* file, void* data) {
     struct drm_get_cap* val = data;
 
-    // TODO: Report the dumb buffer, cursor and PRIME caps once those exist.
+    // TODO: Report the PRIME cap once those ioctls exist.
     switch (val->capability) {
+    case DRM_CAP_DUMB_BUFFER:
     case DRM_CAP_TIMESTAMP_MONOTONIC:
         val->value = 1;
+        break;
+    case DRM_CAP_DUMB_PREFERRED_DEPTH:
+        val->value = DRM_DUMB_PREFERRED_DEPTH;
+        break;
+    case DRM_CAP_CURSOR_WIDTH:
+    case DRM_CAP_CURSOR_HEIGHT:
+        val->value = DRM_CURSOR_SIZE;
+        break;
+    case DRM_CAP_DUMB_PREFER_SHADOW:
+        // Clients can draw into dumb buffers directly without a shadow copy.
+        val->value = 0;
+        break;
+    case DRM_CAP_ASYNC_PAGE_FLIP:
+    case DRM_CAP_ADDFB2_MODIFIERS:
+        val->value = 0;
         break;
     default:
         return EINVAL;
@@ -111,17 +129,40 @@ static errno_t drm_ioctl_mode_list_lessees(struct drm_file* file, void* data) {
 
 #define DRM_IOCTL_DEF(ioctl, fn, fl) [__IOC_NUM(ioctl)] = {.cmd = (ioctl), .func = (fn), .flags = (fl)}
 
-// TODO: Add the GEM, PRIME, mode setting, property and atomic ioctls.
+// TODO: Add the PRIME, GEM name, GETFB, property blob and atomic ioctls.
 static const struct drm_ioctl_desc drm_ioctls[] = {
     DRM_IOCTL_DEF(DRM_IOCTL_VERSION, drm_ioctl_version, DRM_RENDER_ALLOW),
     DRM_IOCTL_DEF(DRM_IOCTL_GET_MAGIC, drm_ioctl_get_magic, 0),
     DRM_IOCTL_DEF(DRM_IOCTL_SET_VERSION, drm_ioctl_set_version, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_GEM_CLOSE, drm_ioctl_gem_close, DRM_RENDER_ALLOW),
     DRM_IOCTL_DEF(DRM_IOCTL_GET_CAP, drm_ioctl_get_cap, DRM_RENDER_ALLOW),
     DRM_IOCTL_DEF(DRM_IOCTL_SET_CLIENT_CAP, drm_ioctl_set_client_cap, 0),
     DRM_IOCTL_DEF(DRM_IOCTL_AUTH_MAGIC, drm_ioctl_auth_magic, 0),
     DRM_IOCTL_DEF(DRM_IOCTL_SET_MASTER, drm_ioctl_master, 0),
     DRM_IOCTL_DEF(DRM_IOCTL_DROP_MASTER, drm_ioctl_master, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_GETRESOURCES, drm_ioctl_mode_getresources, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_GETCRTC, drm_ioctl_mode_getcrtc, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_SETCRTC, drm_ioctl_mode_setcrtc, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_CURSOR, drm_ioctl_mode_cursor, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_SETGAMMA, drm_ioctl_mode_setgamma, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_GETENCODER, drm_ioctl_mode_getencoder, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_GETCONNECTOR, drm_ioctl_mode_getconnector, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_GETPROPERTY, drm_ioctl_mode_getproperty, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_SETPROPERTY, drm_ioctl_mode_setproperty, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_ADDFB, drm_ioctl_mode_addfb, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_RMFB, drm_ioctl_mode_rmfb, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_PAGE_FLIP, drm_ioctl_mode_page_flip, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_DIRTYFB, drm_ioctl_mode_dirtyfb, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_CREATE_DUMB, drm_ioctl_mode_create_dumb, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_MAP_DUMB, drm_ioctl_mode_map_dumb, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_DESTROY_DUMB, drm_ioctl_mode_destroy_dumb, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_GETPLANERESOURCES, drm_ioctl_mode_getplaneresources, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_GETPLANE, drm_ioctl_mode_getplane, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_ADDFB2, drm_ioctl_mode_addfb2, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_OBJ_GETPROPERTIES, drm_ioctl_mode_obj_getproperties, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_CURSOR2, drm_ioctl_mode_cursor2, 0),
     DRM_IOCTL_DEF(DRM_IOCTL_MODE_LIST_LESSEES, drm_ioctl_mode_list_lessees, 0),
+    DRM_IOCTL_DEF(DRM_IOCTL_MODE_CLOSEFB, drm_ioctl_mode_closefb, 0),
 };
 
 errno_t drm_file_ioctl(struct vfs_file* vfile, uintptr_t request, uintptr_t arg, uintptr_t* out_result) {
@@ -134,11 +175,11 @@ errno_t drm_file_ioctl(struct vfs_file* vfile, uintptr_t request, uintptr_t arg,
     const bool is_private_ioctl = is_drm && nr >= DRM_COMMAND_BASE && nr < DRM_COMMAND_END;
 
     const struct drm_ioctl_desc* desc = nullptr;
-    // The whole request has to match, since the same number with a different size is a different ioctl.
+    // Match the whole request because the same number with a different size is a different ioctl.
     if (is_drm && nr < countof(drm_ioctls) && drm_ioctls[nr].func && drm_ioctls[nr].cmd == request)
         desc = &drm_ioctls[nr];
 
-    // Render nodes only get the ioctls marked as safe for them, plus the driver's own ones.
+    // Render nodes only get the driver's ioctls and the ones marked as safe for them.
     if (file->render && !((desc && (desc->flags & DRM_RENDER_ALLOW)) || is_private_ioctl))
         return EACCES;
 
@@ -169,7 +210,7 @@ errno_t drm_file_ioctl(struct vfs_file* vfile, uintptr_t request, uintptr_t arg,
         if (!usercopy_read(data, (const __user void*)arg, len))
             status = EFAULT;
     } else {
-        // Out-only ioctls start from zero, otherwise we'd leak old stack contents to userspace.
+        // Zero out-only ioctls to keep old stack contents from leaking to userspace.
         memset(data, 0, len);
     }
 

@@ -1,2 +1,1 @@
-subdir('drm')
 subdir('fbcon')
