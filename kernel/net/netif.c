@@ -17,6 +17,7 @@
 #include <zinnia/sockios.h>
 
 constexpr size_t NETIF_RX_LIMIT = 512;
+constexpr uint8_t NETIF_DEFAULT_PREFIX = 24;
 
 struct workqueue* net_wq;
 
@@ -216,6 +217,22 @@ errno_t netif_addr_add(struct netif* netif, const struct inet_addr* addr, uint8_
     return 0;
 }
 
+errno_t netif_addr_del(struct netif* netif, const struct inet_addr* addr) {
+    rwlock_write_lock(&netif->addr_lock);
+    struct netif_addr* entry = addr_find(netif, addr);
+    if (entry)
+        tailq_remove(&netif->addrs, entry, link);
+    rwlock_write_unlock(&netif->addr_lock);
+
+    if (!entry)
+        return EADDRNOTAVAIL;
+
+    // TODO: Remove the subnet route.
+    mem_free(entry, sizeof(*entry));
+
+    return 0;
+}
+
 bool netif_addr_first(struct netif* netif, enum address_family family, struct netif_addr* out) {
     rwlock_read_lock(&netif->addr_lock);
     struct netif_addr* it = tailq_first(&netif->addrs);
@@ -232,6 +249,29 @@ static void put_sockaddr_in(struct __sockaddr* out, uint32_t addr_be) {
     // Copy through a typed struct because `out` is only a generic sockaddr.
     struct __sockaddr_in sin = {.sin_family = AF_INET, .sin_addr.s_addr = addr_be};
     memcpy(out, &sin, sizeof(sin));
+}
+
+static errno_t get_sockaddr_in(const struct __sockaddr* in, struct ipv4_addr* out) {
+    struct __sockaddr_in sin;
+    memcpy(&sin, in, sizeof(sin));
+    if (sin.sin_family != AF_INET)
+        return EAFNOSUPPORT;
+
+    out->be = sin.sin_addr.s_addr;
+    return 0;
+}
+
+static errno_t mask_to_prefix(uint32_t mask, uint8_t* out) {
+    uint8_t prefixlen = 0;
+    while (prefixlen < 32 && (mask & (1U << (31 - prefixlen))))
+        prefixlen++;
+
+    // A mask with a hole in it has no prefix length.
+    if (ipv4_prefix_mask(prefixlen) != mask)
+        return EINVAL;
+
+    *out = prefixlen;
+    return 0;
 }
 
 static errno_t ioctl_ifconf(__user struct __ifconf* uconf) {
@@ -314,12 +354,64 @@ static errno_t ifreq_get(struct netif* netif, uintptr_t request, struct __ifreq*
     }
 }
 
+static errno_t set_v4_addr(struct netif* netif, struct ipv4_addr ip) {
+    struct netif_addr old;
+    const bool had = netif_addr_first(netif, AF_INET, &old);
+    // Keep the old prefix because the old ioctls set address and netmask separately.
+    const uint8_t prefixlen = had ? old.prefixlen : NETIF_DEFAULT_PREFIX;
+    if (had)
+        netif_addr_del(netif, &old.addr);
+
+    const struct inet_addr addr = inet_addr_from_v4(ip);
+    char buf[INET_ADDR_STRLEN];
+    inet_addr_format(&addr, buf);
+    log("%s address %s\n", netif->name, buf);
+
+    // Setting 0.0.0.0 only removes the address.
+    if (!ip.be)
+        return 0;
+
+    return netif_addr_add(netif, &addr, prefixlen);
+}
+
+static errno_t set_v4_prefix(struct netif* netif, uint8_t prefixlen) {
+    struct netif_addr old;
+    if (!netif_addr_first(netif, AF_INET, &old))
+        return EADDRNOTAVAIL;
+
+    log("%s prefix length %u\n", netif->name, prefixlen);
+    netif_addr_del(netif, &old.addr);
+
+    return netif_addr_add(netif, &old.addr, prefixlen);
+}
+
 static errno_t ifreq_set(struct netif* netif, uintptr_t request, const struct __ifreq* req) {
     switch (request) {
     case SIOCSIFMTU:
     case SIOCSIFBRDADDR:
         // TODO
         return 0;
+    case SIOCSIFADDR: {
+        struct ipv4_addr ip;
+        errno_t status = get_sockaddr_in(&req->ifr_addr, &ip);
+        if (status)
+            return status;
+
+        return set_v4_addr(netif, ip);
+    }
+    case SIOCSIFNETMASK: {
+        struct ipv4_addr mask;
+        errno_t status = get_sockaddr_in(&req->ifr_netmask, &mask);
+        if (status)
+            return status;
+
+        uint8_t prefixlen;
+        status = mask_to_prefix(be32_to_cpu(mask.be), &prefixlen);
+        if (status)
+            return status;
+
+        return set_v4_prefix(netif, prefixlen);
+    }
     case SIOCSIFFLAGS:
         log("%s flags %#06x\n", netif->name, (uint16_t)req->ifr_flags);
         atomic_store(&netif->flags, req->ifr_flags, ATOMIC_RELAXED);
@@ -333,6 +425,8 @@ static bool ifreq_is_set(uintptr_t request) {
     switch (request) {
     case SIOCSIFMTU:
     case SIOCSIFBRDADDR:
+    case SIOCSIFADDR:
+    case SIOCSIFNETMASK:
     case SIOCSIFFLAGS:
         return true;
     default:
@@ -380,7 +474,7 @@ static errno_t ioctl_ifname(__user struct __ifreq* ureq) {
 }
 
 errno_t netif_ioctl(uintptr_t request, uintptr_t arg) {
-    // TODO: Add SIOCSIFADDR, SIOCSIFNETMASK and the route ioctls.
+    // TODO: Add the route ioctls.
 
     // Only root may change an interface.
     if (ifreq_is_set(request) && !net_privileged())
@@ -400,6 +494,8 @@ errno_t netif_ioctl(uintptr_t request, uintptr_t arg) {
     case SIOCGIFMTU:
     case SIOCSIFMTU:
     case SIOCSIFBRDADDR:
+    case SIOCSIFADDR:
+    case SIOCSIFNETMASK:
     case SIOCSIFFLAGS:
         return ioctl_ifreq(request, (__user struct __ifreq*)arg);
     default:

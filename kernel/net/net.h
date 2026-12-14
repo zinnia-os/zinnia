@@ -172,6 +172,8 @@ struct netif* netif_by_index(uint32_t index);
 
 // Adds `addr` with a prefix of `prefixlen` bits to `netif`.
 errno_t netif_addr_add(struct netif* netif, const struct inet_addr* addr, uint8_t prefixlen);
+// Removes `addr` from `netif`.
+errno_t netif_addr_del(struct netif* netif, const struct inet_addr* addr);
 // Copies the first address of `family` on `netif` into `out` and returns whether there is one.
 bool netif_addr_first(struct netif* netif, enum address_family family, struct netif_addr* out);
 
