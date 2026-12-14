@@ -194,7 +194,6 @@ static errno_t ns16550a_fdt_probe(struct fdt_node node, const struct fdt_match* 
 static const struct fdt_match fdt_match_table[] = {
     {.compatible = "ns16550a", .data = 0},
 };
-MATCH_TABLE("fdt", fdt_match_table);
 
 static struct fdt_driver ns16550a_fdt_driver = {
     .name = "ns16550a",
@@ -252,7 +251,6 @@ static errno_t ns16550a_acpi_probe(struct acpi_device* adev, const struct acpi_m
 static const struct acpi_match acpi_match_table[] = {
     {.hid = "PNP0501", .data = NS16550A_PORT_IO}, // x86_64 COM1
 };
-MATCH_TABLE("acpi", acpi_match_table);
 
 static struct acpi_driver ns16550a_acpi_driver = {
     .name = "ns16550a",

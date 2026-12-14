@@ -144,8 +144,6 @@ static const struct pci_match nvme_match[] = {
     {PCI_MATCH_CLASS(1, 8, 2), .data = 0},
 };
 
-MATCH_TABLE("pci", nvme_match);
-
 static struct pci_driver nvme_driver = {
     .name = "nvme",
     .match = nvme_match,

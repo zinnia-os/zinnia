@@ -66,7 +66,6 @@ static errno_t apple_s5l_fdt_probe(struct fdt_node node, const struct fdt_match*
 static const struct fdt_match fdt_match_table[] = {
     {.compatible = "apple,s5l-uart", .data = 0},
 };
-MATCH_TABLE("fdt", fdt_match_table);
 
 static struct fdt_driver apple_s5l_fdt_driver = {
     .name = "apple-s5l-uart",

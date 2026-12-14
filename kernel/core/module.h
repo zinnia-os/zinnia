@@ -7,7 +7,6 @@
 #include <core/tailq.h>
 #include <core/types.h>
 #include <core/utils.h>
-#include <stdcountof.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -19,24 +18,6 @@
 #define MODULE_DESC(desc)       MODULE_PROPERTY("desc", desc)
 #define MODULE_VERSION(version) MODULE_PROPERTY("version", version)
 #define MODULE_LICENSE(license) MODULE_PROPERTY("license", license)
-
-struct match_table {
-    const char* name;
-    const void* entries;
-    size_t size;
-};
-
-#ifdef __IN_MODULE
-#define MATCH_TABLE(match_name, table) \
-    [[__used, __section(".mod.match"), __aligned(8)]] \
-    static const struct match_table CONCAT(table, _match_table) = { \
-        .name = (match_name), \
-        .entries = (table), \
-        .size = countof(table), \
-    }
-#else
-#define MATCH_TABLE(match_name, table) static_assert(true)
-#endif
 
 // Module entries are used
 #ifdef __IN_MODULE

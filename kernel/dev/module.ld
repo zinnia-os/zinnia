@@ -16,7 +16,6 @@ PHDRS
     modlicense  0x60000004;
     modcmdline  0x60000005;
     modexit     0x60000006;
-    modmatch    0x60000007;
 }
 
 SECTIONS
@@ -67,10 +66,6 @@ SECTIONS
     .mod.exit : {
         KEEP(*(.mod.exit))
     } :rodata :modexit
-
-    .mod.match : {
-        KEEP(*(.mod.match))
-    } :rodata :modmatch
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
 
