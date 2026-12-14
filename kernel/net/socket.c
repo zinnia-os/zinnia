@@ -7,6 +7,7 @@
 #include <core/time.h>
 #include <core/utils.h>
 #include <mem/alloc.h>
+#include <net/net.h>
 #include <net/socket.h>
 #include <proc/sched.h>
 #include <proc/signal.h>
@@ -348,8 +349,8 @@ static errno_t socket_file_ioctl(struct vfs_file* file, uintptr_t request, uintp
         if (status != ENOTTY)
             return status;
     }
-    // TODO: netif ioctls (SIOCGIF*)
-    return ENOTTY;
+
+    return netif_ioctl(request, arg);
 }
 
 static enum poll_flags socket_file_poll(struct vfs_file* file, enum poll_flags events, struct poll_table* table) {

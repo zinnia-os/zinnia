@@ -126,4 +126,12 @@ errno_t netif_output(struct netif* netif, struct netbuf* nb);
 void netif_ref(struct netif* netif);
 void netif_unref(struct netif* netif);
 
+// Returns a new reference to the interface with this name, or null.
+struct netif* netif_by_name(const char* name, size_t len);
+// Returns a new reference to the interface with this index, or null.
+struct netif* netif_by_index(uint32_t index);
+
+// Handles the interface ioctls that work on any socket.
+errno_t netif_ioctl(uintptr_t request, uintptr_t arg);
+
 INIT_EXTERN(net_stage);

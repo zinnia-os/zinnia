@@ -7,11 +7,14 @@
 #include <core/utils.h>
 #include <fs/sysfs.h>
 #include <mem/alloc.h>
+#include <mem/usercopy.h>
 #include <net/net.h>
 #include <net/private.h>
+#include <net/socket.h>
 #include <proc/sched.h>
 #include <stdcountof.h>
 #include <string.h>
+#include <zinnia/sockios.h>
 
 constexpr size_t NETIF_RX_LIMIT = 512;
 
@@ -134,6 +137,211 @@ errno_t netif_output(struct netif* netif, struct netbuf* nb) {
         stat_add(netif, NETIF_TX_PACKETS, 1);
     }
     return status;
+}
+
+static struct netif* find_netif(bool (*match)(struct netif* netif, const void* ctx), const void* ctx) {
+    rwlock_read_lock(&netifs_lock);
+    struct netif* netif = tailq_first(&netifs);
+    while (netif && !match(netif, ctx))
+        netif = tailq_next(netif, link);
+
+    // Take the reference under the lock to keep the interface from going away.
+    if (netif)
+        netif_ref(netif);
+    rwlock_read_unlock(&netifs_lock);
+
+    return netif;
+}
+
+struct name_query {
+    const char* name;
+    size_t len;
+};
+
+static bool match_name(struct netif* netif, const void* ctx) {
+    const struct name_query* q = ctx;
+    return strnlen(netif->name, IFNAMSIZ) == q->len && !memcmp(netif->name, q->name, q->len);
+}
+
+struct netif* netif_by_name(const char* name, size_t len) {
+    // Names from userspace aren't always terminated.
+    const struct name_query q = {.name = name, .len = strnlen(name, MIN(len, IFNAMSIZ))};
+    return find_netif(match_name, &q);
+}
+
+static bool match_index(struct netif* netif, const void* ctx) {
+    return netif->index == *(const uint32_t*)ctx;
+}
+
+struct netif* netif_by_index(uint32_t index) {
+    return find_netif(match_index, &index);
+}
+
+static void put_sockaddr_in(struct __sockaddr* out, uint32_t addr_be) {
+    // Copy through a typed struct because `out` is only a generic sockaddr.
+    struct __sockaddr_in sin = {.sin_family = AF_INET, .sin_addr.s_addr = addr_be};
+    memcpy(out, &sin, sizeof(sin));
+}
+
+static errno_t ioctl_ifconf(__user struct __ifconf* uconf) {
+    struct __ifconf conf;
+    if (!usercopy_read(&conf, uconf, sizeof(conf)))
+        return EFAULT;
+
+    if (conf.ifc_len < 0)
+        return EINVAL;
+
+    // If no buffer is provided, userspace just wants to know the size of the buffer.
+    const size_t max = conf.ifc_buf ? conf.ifc_len / sizeof(struct __ifreq) : SIZE_MAX;
+    size_t count = 0;
+    errno_t status = 0;
+
+    rwlock_read_lock(&netifs_lock);
+    for (struct netif* netif = tailq_first(&netifs); netif && count < max; netif = tailq_next(netif, link)) {
+        // Count every interface but only write entries when there's a buffer.
+        if (conf.ifc_buf) {
+            struct __ifreq req = {};
+            memcpy(req.ifr_name, netif->name, IFNAMSIZ);
+
+            // TODO: Report the interface's first IPv4 address once interfaces have addresses.
+            put_sockaddr_in(&req.ifr_addr, 0);
+
+            __user struct __ifreq* dst = (__user struct __ifreq*)(conf.ifc_buf + count * sizeof(req));
+            if (!usercopy_write(dst, &req, sizeof(req))) {
+                status = EFAULT;
+                break;
+            }
+        }
+
+        count++;
+    }
+    rwlock_read_unlock(&netifs_lock);
+
+    if (status)
+        return status;
+
+    conf.ifc_len = count * sizeof(struct __ifreq);
+
+    return usercopy_write(uconf, &conf, sizeof(conf)) ? 0 : EFAULT;
+}
+
+static errno_t ifreq_get(struct netif* netif, uintptr_t request, struct __ifreq* req) {
+    switch (request) {
+    case SIOCGIFINDEX:
+        req->ifr_ifindex = netif->index;
+        return 0;
+    case SIOCGIFHWADDR:
+        memset(&req->ifr_hwaddr, 0, sizeof(req->ifr_hwaddr));
+        req->ifr_hwaddr.sa_family = __ARPHRD_ETHER;
+        memcpy(req->ifr_hwaddr.sa_data, netif->mac.bytes, ETH_ALEN);
+        return 0;
+    case SIOCGIFADDR:
+    case SIOCGIFNETMASK:
+    case SIOCGIFBRDADDR:
+        // TODO
+        return EADDRNOTAVAIL;
+    case SIOCGIFFLAGS:
+        req->ifr_flags = atomic_load(&netif->flags, ATOMIC_RELAXED);
+        return 0;
+    case SIOCGIFMTU:
+        req->ifr_mtu = netif->mtu;
+        return 0;
+    default:
+        return ENOTTY;
+    }
+}
+
+static errno_t ifreq_set(struct netif* netif, uintptr_t request, const struct __ifreq* req) {
+    switch (request) {
+    case SIOCSIFMTU:
+    case SIOCSIFBRDADDR:
+        // TODO
+        return 0;
+    case SIOCSIFFLAGS:
+        log("%s flags %#06x\n", netif->name, (uint16_t)req->ifr_flags);
+        atomic_store(&netif->flags, req->ifr_flags, ATOMIC_RELAXED);
+        return 0;
+    default:
+        return ENOTTY;
+    }
+}
+
+static bool ifreq_is_set(uintptr_t request) {
+    switch (request) {
+    case SIOCSIFMTU:
+    case SIOCSIFBRDADDR:
+    case SIOCSIFFLAGS:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static errno_t ioctl_ifreq(uintptr_t request, __user struct __ifreq* ureq) {
+    struct __ifreq req;
+    if (!usercopy_read(&req, ureq, sizeof(req)))
+        return EFAULT;
+
+    struct netif* netif = netif_by_name(req.ifr_name, IFNAMSIZ);
+    if (!netif)
+        return ENODEV;
+
+    const bool set = ifreq_is_set(request);
+    errno_t status = set ? ifreq_set(netif, request, &req) : ifreq_get(netif, request, &req);
+    netif_unref(netif);
+
+    if (status)
+        return status;
+
+    // Only the get requests have something to hand back.
+    if (!set && !usercopy_write(ureq, &req, sizeof(req)))
+        return EFAULT;
+
+    return 0;
+}
+
+static errno_t ioctl_ifname(__user struct __ifreq* ureq) {
+    struct __ifreq req;
+    if (!usercopy_read(&req, ureq, sizeof(req)))
+        return EFAULT;
+
+    // This is the only request that names the interface by index.
+    struct netif* netif = netif_by_index(req.ifr_ifindex);
+    if (!netif)
+        return ENODEV;
+
+    memcpy(req.ifr_name, netif->name, IFNAMSIZ);
+    netif_unref(netif);
+
+    return usercopy_write(ureq, &req, sizeof(req)) ? 0 : EFAULT;
+}
+
+errno_t netif_ioctl(uintptr_t request, uintptr_t arg) {
+    // TODO: Add SIOCSIFADDR, SIOCSIFNETMASK and the route ioctls.
+
+    // Only root may change an interface.
+    if (ifreq_is_set(request) && !net_privileged())
+        return EPERM;
+
+    switch (request) {
+    case SIOCGIFCONF:
+        return ioctl_ifconf((__user struct __ifconf*)arg);
+    case SIOCGIFNAME:
+        return ioctl_ifname((__user struct __ifreq*)arg);
+    case SIOCGIFINDEX:
+    case SIOCGIFHWADDR:
+    case SIOCGIFADDR:
+    case SIOCGIFNETMASK:
+    case SIOCGIFBRDADDR:
+    case SIOCGIFFLAGS:
+    case SIOCGIFMTU:
+    case SIOCSIFMTU:
+    case SIOCSIFBRDADDR:
+    case SIOCSIFFLAGS:
+        return ioctl_ifreq(request, (__user struct __ifreq*)arg);
+    default:
+        return ENOTTY;
+    }
 }
 
 static void net_stage_init(struct boot_info* info) {
