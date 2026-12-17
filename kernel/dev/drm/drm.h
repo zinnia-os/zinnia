@@ -263,7 +263,6 @@ struct drm_device {
     void* priv;
     mutex_t lock;
 
-    _Atomic(uint32_t) next_id;
     struct radix_tree objects;
 
     vec(struct drm_crtc*) crtcs;
@@ -272,10 +271,10 @@ struct drm_device {
     vec(struct drm_plane*) planes;
     vec(struct drm_framebuffer*) framebuffers;
 
-    struct radix_tree names;
-    uint32_t next_name;
     struct radix_tree offsets;
     uint64_t next_offset_page;
+    struct radix_tree names;
+    uint32_t next_name;
     _Atomic(uint32_t) connector_type_ids[DRM_CONNECTOR_TYPE_COUNT];
 
     struct {
@@ -294,6 +293,7 @@ struct drm_device {
         struct drm_property* active;
     } props;
 
+    _Atomic(uint32_t) next_id;
     uint32_t index;
     struct chardev card;
     struct chardev render;
