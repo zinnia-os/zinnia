@@ -870,6 +870,14 @@ static void do_exit(int wait_status, int code, int info) {
     drop_exe(exe);
     vma_unref(space);
 
+    // Switch the address space and tear the exiting one down.
+    struct task* self = percpu_get()->sched.current;
+    irq_lock();
+    self->space = &kernel_vma;
+    pmap_set(&kernel_vma.pmap);
+    irq_unlock();
+    vma_unref(space);
+
     struct process* init = process_lookup(1);
 
     mutex_lock(&tree_lock);
