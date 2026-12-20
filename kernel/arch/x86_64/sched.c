@@ -207,6 +207,7 @@ void arch_sched_kick(struct percpu* cpu) {
 
 void arch_sched_jump_to_context(arch_context_t* context) {
     asm volatile(
+        "cli\n"
         "mov rsp, %0\n"
         "jmp %1\n" ::"r"(context),
         "r"(interrupt_return)
@@ -223,6 +224,8 @@ void arch_sched_jump_to_user(uintptr_t ip, uintptr_t sp, uintptr_t arg) {
         .cs = offsetof(struct gdt, user_code64) | CPL_USER,
         .ss = offsetof(struct gdt, user_data) | CPL_USER,
     };
+
+    irq_set_state(false);
 
     uintptr_t percpu = asm_rdmsr(MSR_GS_BASE);
     asm volatile(
