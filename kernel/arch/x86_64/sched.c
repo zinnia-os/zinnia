@@ -164,7 +164,7 @@ void arch_task_fini(arch_task_context_t* context) {
     const uintptr_t fpu_base = (uintptr_t)context->fpu_region;
     for (size_t i = 0; i < fpu_size; i += page_size)
         pmap_unmap(&kernel_vma.pmap, fpu_base + i);
-    pmap_shootdown(&kernel_vma.pmap);
+
     mem_phys_free(context->fpu_phys, DIV_CEIL(fpu_size, page_size));
     vm_free(fpu_base, fpu_size);
 

@@ -53,7 +53,6 @@ void stack_destroy(struct stack* ks) {
     const size_t pgsz = page_size();
     for (size_t i = 0; i < ks->size; i += pgsz)
         pmap_unmap(&kernel_vma.pmap, ks->base + i);
-    pmap_shootdown(&kernel_vma.pmap);
 
     mem_phys_free(ks->phys, ks->size / pgsz);
     vm_free(ks->base - pgsz, ks->size + pgsz);
